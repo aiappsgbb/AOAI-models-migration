@@ -28,7 +28,8 @@ from dotenv import load_dotenv
 logger = logging.getLogger(__name__)
 
 ToolsOnChat = Literal["yes", "effort_none_only", "no"]
-Lifecycle = Literal["ga", "preview", "deprecated", "retired_or_retiring"]
+# "unknown": no lifecycle documented (e.g. o1-mini, unregistered models).
+Lifecycle = Literal["ga", "preview", "deprecated", "retired_or_retiring", "unknown"]
 
 # Parameters that reasoning models reject on Chat Completions (Learn, "Unsupported parameters").
 SAMPLING_PARAMS: tuple[str, ...] = (
@@ -212,6 +213,7 @@ _REGISTRY_LIST: list[ModelInfo] = [
         for n in ("o3-mini", "o4-mini")
     ],
     _reasoning("o1-mini", "o-series", (), None, o_series=True, verbosity=False,
+               lifecycle="unknown",
                notes="Lifecycle not documented in the retirement schedule."),
     _reasoning("codex-mini", "codex-mini", _E_LMH, "2026-11-17",
                lifecycle="retired_or_retiring", verbosity=False),
@@ -255,7 +257,7 @@ def _unknown(name: str) -> ModelInfo:
     return ModelInfo(
         name=name, family="unknown", uses_v1=True, is_reasoning=False,
         reasoning_efforts=None, tools_on_chat_completions="no",
-        sampling_params_supported=False, known=False,
+        sampling_params_supported=False, lifecycle="unknown", known=False,
     )
 
 
@@ -352,6 +354,26 @@ MAX_COMPLETION_TOKEN_MODELS = {n for n, m in MODEL_REGISTRY.items() if m.uses_ma
 
 DEFAULT_EVAL_MODEL = "gpt-6-luna"
 
+
+def resolve_eval_model() -> tuple[str, str]:
+    """Return ``(judge_model, judge_deployment)`` from the environment.
+
+    - ``EVAL_MODEL``: judge model id used for capability lookup (default gpt-6-luna).
+    - ``EVAL_MODEL_DEPLOYMENT``: judge deployment name (default: the model id).
+
+    Backward compatibility: if only ``EVAL_MODEL_DEPLOYMENT`` is set and it's a
+    registered model name, it's also used as the model id.
+    """
+    deployment = os.getenv("EVAL_MODEL_DEPLOYMENT") or None
+    model = os.getenv("EVAL_MODEL") or None
+    if model is None:
+        model = (
+            deployment
+            if deployment and (deployment.strip().lower() in MODEL_REGISTRY)
+            else DEFAULT_EVAL_MODEL
+        )
+    return model, deployment or model
+
 DEPLOYMENT_ENV_VARS: dict[str, str] = {
     "gpt-4o": "GPT4O_DEPLOYMENT",
     "gpt-4o-mini": "GPT4O_MINI_DEPLOYMENT",
@@ -399,7 +421,9 @@ def load_config(env_path: str | None = None) -> dict:
 
     # Foundry evaluation config
     config["foundry_endpoint"] = os.getenv("AZURE_AI_PROJECT_ENDPOINT")
-    config["eval_model"] = os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL)
-    config["model_deployment_name"] = os.getenv("AZURE_AI_MODEL_DEPLOYMENT_NAME", config["eval_model"])
+    config["eval_model"], config["eval_deployment"] = resolve_eval_model()
+    config["model_deployment_name"] = os.getenv(
+        "AZURE_AI_MODEL_DEPLOYMENT_NAME", config["eval_deployment"]
+    )
 
     return config

@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any, Callable
 
-from src.config import DEFAULT_EVAL_MODEL
+from src.config import resolve_eval_model
 
 
 # ---------------------------------------------------------------------------
@@ -36,12 +36,13 @@ def create_judge_evaluator(
         name: Metric name (e.g., "citation_compliance", "brand_tone").
         criteria: Plain-text description of scoring criteria.
             Include a 1-5 rubric for best results.
-        model: Judge model name (default: EVAL_MODEL_DEPLOYMENT env var or "gpt-6-luna").
+        model: Judge model id (default: EVAL_MODEL env var or "gpt-6-luna"; the
+            deployment comes from EVAL_MODEL_DEPLOYMENT when model isn't passed).
         endpoint: Azure OpenAI endpoint (default: from env).
         api_key: API key (default: from env or Entra ID).
 
     Returns:
-        Evaluator dict compatible with MigrationEvaluator's custom_evaluators.
+        Evaluator dict for ``evaluate_custom()``.
 
     Example:
         judge = create_judge_evaluator(
@@ -74,7 +75,8 @@ Return ONLY a JSON object with exactly these fields:
         "type": "llm_judge",
         "prompt": judge_prompt,
         "criteria": criteria,
-        "model": model or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL),
+        "model": model or resolve_eval_model()[0],
+        "deployment": model or resolve_eval_model()[1],
     }
 
 
@@ -97,7 +99,7 @@ def load_prompty_evaluator(
         **static_inputs: Key-value pairs to bind into the prompt template.
 
     Returns:
-        Evaluator dict compatible with MigrationEvaluator's custom_evaluators.
+        Evaluator dict for ``evaluate_custom()``.
 
     Example:
         eval = load_prompty_evaluator(
@@ -210,7 +212,9 @@ def evaluate_custom(
         elif ev_type in ("llm_judge", "prompty"):
             from src.clients import call_model, create_client
 
-            judge_model = ev.get("model") or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL)
+            env_model, env_deployment = resolve_eval_model()
+            judge_model = ev.get("model") or env_model
+            judge_deployment = ev.get("deployment") or (None if ev.get("model") else env_deployment)
             if judge_client is None:
                 judge_client = create_client(judge_model)
 
@@ -234,6 +238,7 @@ def evaluate_custom(
                     judge_client,
                     judge_model,
                     [{"role": "user", "content": prompt}],
+                    deployment=judge_deployment,
                     reasoning_effort="none",
                     temperature=0.0,
                     max_tokens=2048,

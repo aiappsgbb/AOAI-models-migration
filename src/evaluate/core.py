@@ -6,15 +6,19 @@ using LLM-as-Judge, and generates a comparison report.
 """
 
 import json
-import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from openai import AzureOpenAI, OpenAI
 
-from src.clients import create_client, call_model
-from src.config import DEFAULT_EVAL_MODEL
+from src.clients import (
+    REASONING_MIN_OUTPUT_TOKENS,
+    call_model,
+    create_client,
+    effective_max_tokens,
+)
+from src.config import resolve_eval_model
 
 # Judge defaults: gpt-6-luna with reasoning_effort "none" (OpenAI's GPT-4.x →
 # GPT-6 Luna guide recommends starting at none). The token budget leaves room
@@ -225,10 +229,15 @@ JUDGE_PROMPTS = {
         "Return ONLY a JSON object: {{\"score\": <1-5>, \"reason\": \"<brief explanation>\"}}"
     ),
     "relevance": (
-        "Rate how relevant the response is to the given query on a scale of 1 to 5.\n"
-        "1 = Completely off-topic\n"
+        "Rate how relevant the response is to the given query on a scale of 1 to 5,\n"
+        "judged against the task instructions the model was given.\n"
+        "1 = Completely off-topic or ignores the task\n"
         "3 = Partially relevant\n"
-        "5 = Directly addresses the query with appropriate detail\n\n"
+        "5 = Directly does what the instructions and query ask\n"
+        "A short or structured answer (a label, a JSON object) that does exactly what\n"
+        "the instructions ask is fully relevant: do not penalise brevity or format.\n"
+        "Judge relevance only, not whether a label is correct.\n\n"
+        "Task instructions given to the model:\n{instructions}\n\n"
         "Query: {query}\n\n"
         "Response to evaluate:\n{response}\n\n"
         "Return ONLY a JSON object: {{\"score\": <1-5>, \"reason\": \"<brief explanation>\"}}"
@@ -246,6 +255,25 @@ JUDGE_PROMPTS = {
 }
 
 
+def build_judge_prompt(
+    metric: str,
+    response: str,
+    query: str = "",
+    context: str = "",
+    instructions: str = "",
+) -> str | None:
+    """Fill the judge prompt for a metric (None for unknown metrics)."""
+    template = JUDGE_PROMPTS.get(metric)
+    if template is None:
+        return None
+    return template.format(
+        response=response,
+        query=query,
+        context=context,
+        instructions=instructions or "(none provided)",
+    )
+
+
 def _judge_response(
     judge_client: OpenAI | AzureOpenAI,
     judge_model: str,
@@ -254,17 +282,17 @@ def _judge_response(
     query: str = "",
     context: str = "",
     deployment: str | None = None,
+    instructions: str = "",
 ) -> dict[str, Any]:
-    """Use LLM-as-Judge to score a response on a given metric."""
-    prompt_template = JUDGE_PROMPTS.get(metric)
-    if not prompt_template:
-        return {"score": 0, "reason": f"Unknown metric: {metric}"}
+    """Use LLM-as-Judge to score a response on a given metric.
 
-    prompt = prompt_template.format(
-        response=response,
-        query=query,
-        context=context,
-    )
+    ``instructions`` is the system prompt the evaluated model received; the
+    relevance judge needs it to recognise terse structured answers (labels,
+    JSON) as on-task.
+    """
+    prompt = build_judge_prompt(metric, response, query, context, instructions)
+    if prompt is None:
+        return {"score": 0, "reason": f"Unknown metric: {metric}"}
 
     try:
         # call_model drops temperature on reasoning judges and maps
@@ -331,17 +359,55 @@ class MigrationEvaluator:
         source_deployment: str | None = None,
         target_deployment: str | None = None,
         judge_deployment: str | None = None,
+        source_reasoning_effort: str | None = None,
+        target_reasoning_effort: str | None = None,
+        source_verbosity: str | None = None,
+        target_verbosity: str | None = None,
+        max_tokens: int = 1024,
+        min_reasoning_tokens: int | None = REASONING_MIN_OUTPUT_TOKENS,
     ):
+        """
+        Args:
+            judge_model: Judge model id (capability lookup). Default: ``EVAL_MODEL``
+                env var, else gpt-6-luna. Use ``judge_deployment`` (or
+                ``EVAL_MODEL_DEPLOYMENT``) for a custom deployment name.
+            source_reasoning_effort / target_reasoning_effort: Per-side effort,
+                mapped to a value each model accepts.
+            source_verbosity / target_verbosity: Per-side verbosity (GPT-5+).
+            max_tokens: Output cap for source and target calls.
+            min_reasoning_tokens: Floor applied when either side is a reasoning
+                model with effort other than "none" (default 25,000). To avoid
+                A/B skew, the same resulting cap is used for both sides.
+                ``0``/``None`` disables the floor.
+        """
         self.source_model = source_model
         self.target_model = target_model
         self.metrics = metrics or ["coherence", "fluency", "relevance"]
-        self.judge_model = judge_model or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL)
+        if judge_model is None:
+            env_model, env_deployment = resolve_eval_model()
+            judge_model = env_model
+            if judge_deployment is None and env_deployment != env_model:
+                judge_deployment = env_deployment
+        self.judge_model = judge_model
         self.regression_threshold = regression_threshold
         self.source_deployment = source_deployment
         self.target_deployment = target_deployment
         self.judge_deployment = judge_deployment
         self.endpoint = endpoint
         self.api_key = api_key
+        self.source_reasoning_effort = source_reasoning_effort
+        self.target_reasoning_effort = target_reasoning_effort
+        self.source_verbosity = source_verbosity
+        self.target_verbosity = target_verbosity
+        self.max_tokens = max_tokens
+        self.min_reasoning_tokens = min_reasoning_tokens
+        # One cap for both sides, so the reasoning-token floor can't skew the A/B.
+        self.output_cap = max(
+            effective_max_tokens(source_model, max_tokens, source_reasoning_effort,
+                                 min_reasoning_tokens or 0),
+            effective_max_tokens(target_model, max_tokens, target_reasoning_effort,
+                                 min_reasoning_tokens or 0),
+        )
 
         # Accept file path (str) or list of TestCase objects
         if isinstance(test_cases, str):
@@ -365,7 +431,10 @@ class MigrationEvaluator:
             self.source_model,
             messages,
             deployment=self.source_deployment,
-            max_tokens=1024,
+            reasoning_effort=self.source_reasoning_effort,
+            verbosity=self.source_verbosity,
+            max_tokens=self.output_cap,
+            min_reasoning_tokens=0,
             temperature=0.0,
         )
         return response.choices[0].message.content or ""
@@ -381,7 +450,10 @@ class MigrationEvaluator:
             self.target_model,
             messages,
             deployment=self.target_deployment,
-            max_tokens=1024,
+            reasoning_effort=self.target_reasoning_effort,
+            verbosity=self.target_verbosity,
+            max_tokens=self.output_cap,
+            min_reasoning_tokens=0,
             temperature=0.0,
         )
         return response.choices[0].message.content or ""
@@ -400,6 +472,7 @@ class MigrationEvaluator:
                 query=test_case.prompt,
                 context=test_case.context or "",
                 deployment=self.judge_deployment,
+                instructions=test_case.system_prompt,
             )
             scores[metric] = float(result.get("score", 0))
         return scores
@@ -505,6 +578,12 @@ class MigrationEvaluator:
             source_deployment=self.source_deployment,
             target_deployment=self.target_deployment,
             judge_deployment=self.judge_deployment,
+            source_reasoning_effort=self.source_reasoning_effort,
+            target_reasoning_effort=self.target_reasoning_effort,
+            source_verbosity=self.source_verbosity,
+            target_verbosity=self.target_verbosity,
+            max_tokens=self.max_tokens,
+            min_reasoning_tokens=self.min_reasoning_tokens,
         ).run(verbose=verbose)
         return report.results[0]
 

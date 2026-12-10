@@ -56,6 +56,9 @@ Reference dates (December 2026): gpt-4o 2024-05-13 → 2027-01-14 (accelerated/s
 | Target is model router or Auto | Router configuration (mode, subset), router-vs-fixed evaluation, `response.model` logging, recurring re-evaluation |
 | Agent or prompt-heavy app | Rubric evaluators + Agent Optimizer / Prompt Optimizer re-tuning in Testing |
 | Provisioned (PTU), Batch, Regional Standard source | Manual migration (no auto-upgrade); check footnote ⁴ replacements (gpt-5.6 not offered for Batch/Regional Standard) |
+| App calls the model through an AI gateway (APIM, AI Gateway) | Gateway workstream: expose `/openai/v1/responses` (with `call_model()` auto-routing, GPT-6.x tool calls go there and fail with 404 if only chat/completions is exposed); set `AZURE_OPENAI_BASE_URL` to the gateway's v1 URL; validate encrypted reasoning replay across backends |
+| Target is gpt-5.1 (auto-upgrade of gpt-4o 2024-05-13, or the Regional Standard suggestion) | **Runway trap:** gpt-5.1 retires 2027-07-13; plan the second migration now or pick a longer-runway target |
+| Provisioned (PTU) target | Confirm the target has a Provisioned option in your region (gpt-6-luna: sources disagree); re-size PTU from measured output tokens (reasoning tokens are billed as output) and normalized-token sizing for GPT-6+ |
 | Fine-tuned source | Re-fine-tune on the new base before the deployment retirement date |
 | Embeddings | Full re-embedding project; no in-place upgrade |
 
@@ -109,7 +112,8 @@ Microsoft's [model migration](https://learn.microsoft.com/azure/foundry/foundry-
 - [ ] If it regresses: re-tune with **Prompt Optimizer** or **Agent Optimizer** (read-only tools), then re-validate the chosen candidate on a **held-out** slice
 - [ ] Router option: compare router vs single-model baseline (quality, cost, P50/P95 latency, policy); log `response.model`
 - [ ] Multi-turn evaluation for conversational/agent flows; check `status: incomplete` rate
-- [ ] Load and latency tests; monitoring, Insights and dashboards ready for pilot
+- [ ] Load and latency tests; monitoring, Insights and dashboards ready for pilot. Measure after cache warm-up and record `cached_tokens` (and `cache_write_tokens` on GPT-5.6+): the prompt cache starts cold on the new model
+- [ ] Gateway path: tool calls reach `/responses` through the gateway (no 404)
 - [ ] Record known deviations and follow-ups
 
 **Gate — Quality and Performance:** acceptance criteria met on the held-out set (mandatory rubric dimensions 100%), no unresolved high-severity issue.
@@ -182,7 +186,10 @@ Planning ranges, not guarantees. Add time when the Responses API migration or re
 | Tool calls fail after switching to GPT-6.x on Chat Completions | High if tools used | High | Responses API migration in Phase 2, or `none` where supported; `call_model()` auto-routing |
 | Token / cost increase (reasoning tokens, `all_turns` context, longer optimized prompts) | Medium | Medium | Re-baseline tokens; cost controls (alert, then block); reconcile with Cost Management |
 | Router behavior drift (pool changes under same version) | Medium | Medium | Subset, `response.model` logging, recurring evaluation |
-| Capacity / regional or deployment-type gaps (Batch, Regional Standard, PTU) | Medium | High | Validate in Phase 1; footnote ⁴ alternatives |
+| Capacity / regional or deployment-type gaps (Batch, Regional Standard, PTU) | Medium | High | Validate in Phase 1; footnote ⁴ alternatives; GPT-6.x Batch availability is not documented |
+| Gateway exposes only chat/completions | Medium if a gateway is used | High | Expose `/responses`; test tool flows through the gateway in Phase 2 |
+| Short runway target (gpt-5.1 retires 2027-07-13) | High for gpt-4o auto-upgrades | Medium | Longer-runway target, or plan both migrations |
+| Conversation switches model mid-flight (canary/rollback) loses reasoning context | Medium | Medium | Sticky routing per conversation; cross-model `previous_response_id` / encrypted reasoning reuse isn't documented, so test it |
 | Judge retires or changes mid-project | Low | Medium | Judge with a long runway; re-score baseline on change |
 | Optimizer run touches production via tools | Low | High | Read-only or isolated tools |
 | Preview feature changes (Auto, rubrics, Decision judge) | Medium | Medium | Not the only gate; fallback path documented |
@@ -202,6 +209,8 @@ No prices in the plan; link the [pricing page](https://azure.microsoft.com/prici
 ## Rollback Strategy
 
 **Triggers:** error rate or latency beyond tolerance; quality or rubric regression; safety/policy violations; Sev 1/2 incident attributed to the change; stakeholder rejection.
+
+**Conversations in flight:** keep each conversation on one model during canary and rollback; switching models mid-conversation can drop reasoning items (OpenAI GPT-6.2 guide), and cross-model reuse isn't documented.
 
 **Procedure:** stop progression → route traffic back to the source (or previous working deployment if the source is retired) → verify health → freeze changes → capture logs, prompts, `response.model`, traffic split → update the incident/change record → decide retry, remediate or retarget.
 

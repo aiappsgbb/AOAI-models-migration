@@ -58,7 +58,8 @@ AZURE_OPENAI_ENDPOINT=https://YOUR-RESOURCE.cognitiveservices.azure.com/
 # AZURE_OPENAI_BASE_URL=https://YOUR-GATEWAY.azure-api.net/models/
 
 # LLM-as-judge (default gpt-6-luna; must differ from the target model)
-EVAL_MODEL_DEPLOYMENT=gpt-6-luna
+EVAL_MODEL=gpt-6-luna
+# EVAL_MODEL_DEPLOYMENT=judge-prod   # only if the judge deployment name differs
 
 # Deployment names, only if they differ from the model names
 # GPT4O_DEPLOYMENT=gpt-4o
@@ -122,7 +123,7 @@ report.print_report()
 
 This will:
 1. Send 8 built-in RAG test cases to both models
-2. Score each response with the LLM judge (`EVAL_MODEL_DEPLOYMENT`, default `gpt-6-luna`)
+2. Score each response with the LLM judge (`EVAL_MODEL`, default `gpt-6-luna`)
 3. Print a comparison report with regressions flagged
 
 ### Option 2: Use the Notebooks
@@ -225,6 +226,10 @@ You need the **Cognitive Services OpenAI User** role on the resource ([API versi
 ### "Temperature is not supported" or tool calls fail on Chat Completions
 
 Reasoning models reject sampling parameters, and gpt-6-astra, gpt-6.1-sol and gpt-6.2 fail on any Chat Completions request that includes tools ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Use `call_model()`, which strips unsupported parameters and switches to the Responses API, or follow [Responses API Migration](responses-api-migration.md).
+
+### "404" or "Route not found" behind an AI gateway (APIM)
+
+`call_model()` sends tool calls for GPT-6.x models that need it to `/openai/v1/responses` (see [Responses API Migration](responses-api-migration.md#behind-an-ai-gateway-apim)). If the gateway exposes only `chat/completions`, those calls fail with 404. Expose the Responses path on the gateway, and set `AZURE_OPENAI_BASE_URL` to the gateway's v1 URL (used as-is). If you replay encrypted reasoning through API Management, "validate encrypted reasoning replay across your configured backends before relying on it" ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
 
 ### Responses come back incomplete
 

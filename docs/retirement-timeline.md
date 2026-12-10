@@ -54,8 +54,11 @@ gantt
 
 Source: [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule).
 
-- **gpt-4o 2024-05-13:** auto-upgrade to gpt-5.1 applies to Global Standard and Data Zone Standard. "Provisioned deployments aren't automatically upgraded." Regional Standard deployments of this version already retired on 2026-03-31.
+- **gpt-4o 2024-05-13:** auto-upgrade to gpt-5.1 applies to Global Standard and Data Zone Standard. "Provisioned deployments aren't automatically upgraded." Regional Standard deployments of this version already retired on 2026-03-31. Global Batch is also offered, but "the shared retirement date doesn't imply automatic upgrades for Global Batch offers" ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
+- **gpt-4o 2024-08-06 / 2024-11-20:** the schedule names gpt-5.1 as "Microsoft's recommended replacement and, where supported, the target for automatic upgrades"; it doesn't list per deployment type which of these versions auto-upgrade.
 - **³ Footnote 3** of the schedule: 2027-04-14 "applies to all active customer-facing base-model inference offers" of gpt-4o 2024-08-06 and 2024-11-20, gpt-4o-mini and gpt-4.1-mini. gpt-4.1 and gpt-4.1-nano carry no footnote.
+
+> **⚠️ Important: the gpt-5.1 runway trap.** gpt-5.1 retires on **2027-07-13**. A gpt-4o 2024-05-13 deployment that auto-upgrades on 2027-01-14 needs a second migration about **6 months** later; moving 2024-08-06 / 2024-11-20 to gpt-5.1 at 2027-04-14 leaves about 3 months. The Regional Standard suggestion for gpt-5.6 (footnote ⁴) is gpt-5.1 too. Prefer a target with a longer runway, or plan both moves now. See [Migration Paths](migration-paths.md#the-gpt-51-runway-trap).
 
 > **📝 Note:** Earlier versions of this repo listed **2026-10-14** for the GPT-4.1 family. The current schedule says **2027-04-14**. No official page explains when or why the date moved, so treat the schedule as the only authority.
 
@@ -148,7 +151,7 @@ Footnote 4 of the [retirement schedule](https://learn.microsoft.com/azure/foundr
 |---|---|
 | Global or US Data Zone **Batch** | `gpt-5.4` or `gpt-5.4-mini` |
 | EU Data Zone **Batch** | `gpt-4.1` or `gpt-4.1-mini` (note: these retire 2027-04-14) |
-| **Regional Standard** | `gpt-5.1` |
+| **Regional Standard** | `gpt-5.1` (retires 2027-07-13: short runway) |
 | **Provisioned** | Check regional availability |
 
 ## Embeddings
@@ -198,10 +201,12 @@ Retirement dates for fine-tuned **deployments** ([retirement schedule](https://l
 
 | Base model | Training retirement | Deployment retirement |
 |---|---|---|
-| `gpt-4.1`, `gpt-4.1-mini` | not stated here | 2027-10-14 |
-| `gpt-4.1-nano` (2025-04-14) | No earlier than 2027-04-14 | 2028-04-13 |
-| `gpt-4o`, `gpt-4o-mini` | not stated here | 2027-10-01 |
+| `gpt-4.1`, `gpt-4.1-mini` (2025-04-14) | No earlier than 2027-04-14¹ | 2027-10-14 |
+| `gpt-4.1-nano` (2025-04-14) | No earlier than 2027-04-14¹ | 2028-04-13 |
+| `gpt-4o` (2024-08-06), `gpt-4o-mini` (2024-07-18) | No earlier than 2027-04-01¹ | 2027-10-01 |
 | `o4-mini` (2025-04-16) | **Conflict, see note** | **Conflict, see note** |
+
+¹ The schedule's dates are "for existing customers only. Otherwise, training retirement occurs at base model retirement." The o4-mini row in the schedule carries the same footnote.
 
 > **📝 Note:** Sources disagree on fine-tuned **o4-mini**: the [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) (2026-11-18) says training no earlier than **2027-05-19** and deployment **2027-11-19**; the [retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) (2026-07-24) says training **2027-04-16** and deployment **2027-10-16**. Plan for the earlier dates until the pages agree.
 
@@ -306,11 +311,11 @@ az cognitiveservices account deployment create \
 |---|---|---|
 | o-series, codex-mini | 2026-11-19 / 2026-11-17 (past) | Move now: o1/o3 family → `gpt-5.6-sol`, o3-mini/o4-mini → `gpt-5.6-terra` (check footnote ⁴). |
 | gpt-5.x-chat | Retired 2026-06-29 | Move to `gpt-chat-latest` (Preview, short snapshot lifecycles) or to a GA model. |
-| gpt-4o 2024-05-13 | 2027-01-14 | Urgent: evaluate gpt-5.1 or a newer target now. |
+| gpt-4o 2024-05-13 | 2027-01-14 | Urgent: evaluate a target now. The auto-upgrade lands on gpt-5.1, which retires 2027-07-13; prefer a longer-runway target (for example gpt-6-luna or gpt-6-sol, 2028-03-11). |
 | gpt-chat-latest 2026-08-06 | 2027-01-12 | Move to the 2026-10-07 snapshot (retires 2027-02-02). |
 | gpt-5, gpt-5-nano | 2027-02-09 | Plan the upgrade this quarter. |
 | gpt-4o 08-06 / 11-20, gpt-4o-mini, gpt-4.1 family | 2027-04-14 | Plan now; no replacement is listed for gpt-4o-mini or gpt-4.1. |
-| gpt-5.1 … gpt-5.5 | 2027-05 to 2027-10 | Start evaluating gpt-5.6 / gpt-6.x. |
+| gpt-5.1 … gpt-5.5 | 2027-05 to 2027-10 | Start evaluating gpt-5.6 / gpt-6.x. Don't pick gpt-5.1 as a new target unless it's a planned bridge. |
 | gpt-5.6, gpt-6.x | 2027-10-26 to 2028-03-11 | Track the schedule; gpt-6.1-terra retires first. |
 
 ---

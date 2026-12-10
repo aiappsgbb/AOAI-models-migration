@@ -16,7 +16,8 @@ These are the replacements the [retirement schedule](https://learn.microsoft.com
 
 | Current model | Official replacement | Notes |
 |---|---|---|
-| `gpt-4o` 2024-05-13, 2024-08-06, 2024-11-20 | `gpt-5.1` (2025-11-13) | Auto-upgrade on Global Standard and Data Zone Standard; Provisioned isn't auto-upgraded. |
+| `gpt-4o` 2024-05-13 | `gpt-5.1` (2025-11-13) | Global Standard and Data Zone Standard "automatically upgrade to gpt-5.1" on 2027-01-14. Provisioned isn't auto-upgraded, and "the shared retirement date doesn't imply automatic upgrades for Global Batch offers". ⚠️ [Runway trap](#the-gpt-51-runway-trap). |
+| `gpt-4o` 2024-08-06, 2024-11-20 | `gpt-5.1` | Retire 2027-04-14. The schedule names gpt-5.1 as the replacement "and, where supported, the target for automatic upgrades"; it doesn't state per deployment type which of these versions are auto-upgraded. Provisioned isn't auto-upgraded. ⚠️ [Runway trap](#the-gpt-51-runway-trap). |
 | `gpt-4o-mini` 2024-07-18 | — none listed | Choose with the decision matrix below. |
 | `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano` | — none listed | Retire 2027-04-14. |
 | `o1`, `o1-pro`, `o3`, `o3-pro`, `o3-deep-research` | `gpt-5.6-sol` ⁴ | Retirement date (2026-11-19) has passed. |
@@ -31,6 +32,16 @@ These are the replacements the [retirement schedule](https://learn.microsoft.com
 
 > **📝 Note:** Never target a model whose retirement date has passed (o-series, codex-mini, gpt-5.x-chat), even if a catalog page still lists it. Whether the o-series retirement took effect is not documented; see [Retirement Timeline](retirement-timeline.md#o-series-and-codex-mini).
 
+### The gpt-5.1 Runway Trap
+
+> **⚠️ Important:** gpt-5.1 is the official gpt-4o replacement, but it retires on **2027-07-13** ([retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)).
+>
+> - gpt-4o 2024-05-13 on Global Standard or Data Zone Standard auto-upgrades to gpt-5.1 on **2027-01-14**: about **6 months** later you have to migrate again.
+> - gpt-4o 2024-08-06 / 2024-11-20 retire on 2027-04-14: a move to gpt-5.1 then leaves about **3 months**.
+> - The Regional Standard starting point for gpt-5.6 (footnote ⁴) is also gpt-5.1, with the same end date.
+>
+> That's well under the [12-month runway](migration-feasibility-assessment.md#6-retirement-runway) this guide recommends. Prefer a target with a longer documented runway (for example gpt-6-luna or gpt-6-sol, 2028-03-11) and use gpt-5.1 only as a bridge, with the second migration planned from day one.
+
 ---
 
 ## Current Model Families
@@ -39,7 +50,7 @@ What the official pages document about each family. Retirement dates are in the 
 
 | Family | Models | Documented facts |
 |---|---|---|
-| GPT-5.1 | `gpt-5.1` | Official gpt-4o replacement. `reasoning_effort` defaults to `none` ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Suggested Regional Standard target (footnote ⁴). |
+| GPT-5.1 | `gpt-5.1` | Official gpt-4o replacement, but retires **2027-07-13** (short runway, see below). `reasoning_effort` defaults to `none` ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Suggested Regional Standard target (footnote ⁴). |
 | GPT-5.4 | `gpt-5.4`, `-pro`, `-mini`, `-nano` | Supports `none` and `xhigh` reasoning effort. Suggested Global/US Batch target (footnote ⁴). |
 | GPT-5.5 | `gpt-5.5` | 1,050,000-token context (922,000 input, 128,000 output); defaults to `medium` effort ([OpenAI reasoning guide](https://developers.openai.com/api/docs/guides/reasoning)). |
 | GPT-5.6 | `gpt-5.6-sol`, `-terra`, `-luna` | Official o-series replacements. Global Standard, Global Priority Processing, Data Zone Standard (incl. APAC) and Global Provisioned; Flex processing listed for gpt-5.6-sol only ([GPT-5.6 announcement](https://azure.microsoft.com/en-us/blog/gpt-5-6-now-available-in-microsoft-foundry), [models page](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure)). Tools on Chat Completions still work (effort omitted or `none`). |
@@ -71,13 +82,13 @@ Use hard constraints first, then evaluate the remaining candidates on your own d
 
 | Your constraint | Candidates | Why (source) |
 |---|---|---|
-| GPT-4.x workload, want the closest behavior | `gpt-5.1` (official gpt-4o replacement, defaults to `none`), `gpt-6-luna` with `none` | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule); [OpenAI Luna guide](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna) |
+| GPT-4.x workload, want the closest behavior | `gpt-6-luna` with `none` (retires 2028-03-11; no Provisioned option, see [PTU](#provisioned-ptu-deployments)); `gpt-5.1` (official gpt-4o replacement, defaults to `none`) only as a short bridge: it retires 2027-07-13 | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule); [OpenAI Luna guide](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna) |
 | Tools on **Chat Completions**, no API migration yet | `gpt-5.6-*` (effort omitted or `none`); `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-terra` with `reasoning_effort: none` | [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) |
 | Tools on **Responses API** | Any GPT-5.x / GPT-6.x; required for gpt-6-astra, gpt-6.1-sol, gpt-6.2-* | [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) |
 | Replace o-series | `gpt-5.6-sol` (o1/o3 family), `gpt-5.6-terra` (o3-mini/o4-mini) | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) |
 | Batch deployments | Global/US DZ: `gpt-5.4`, `gpt-5.4-mini`; EU DZ: `gpt-4.1`, `gpt-4.1-mini` (retire 2027-04-14) | Footnote ⁴ |
-| Regional Standard | `gpt-5.1` | Footnote ⁴ |
-| Provisioned (PTU) | gpt-6-astra, gpt-6-sol, gpt-6.2-*, gpt-5.6 (sol limited) | GPT-6 / 6.2 / 5.6 announcements |
+| Regional Standard | `gpt-5.1` (retires 2027-07-13: plan the next move now) | Footnote ⁴ |
+| Provisioned (PTU) | gpt-6-astra, gpt-6-sol, gpt-6.2-*, gpt-5.6 (sol limited); gpt-6-luna: sources disagree | GPT-6 / 6.2 / 5.6 announcements; [PTU section](#provisioned-ptu-deployments) |
 | APAC Data Zone | `gpt-5.6-*`, `gpt-6.2-*` | GPT-5.6 / 6.2 announcements |
 | Longest documented runway | `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` (2028-03-11) | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) |
 | Typed decisions (classification, ranking) | `gpt-6-luna` with the Decisions API (GA) | [Models page](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure), [October 2026 update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-october-2026) |
@@ -99,11 +110,11 @@ flowchart TD
     D -- Yes --> D1["Model router or Auto (preview)<br/>evaluate vs a fixed baseline"]
     D -- No --> E{"Batch or Regional Standard<br/>deployment?"}
     E -- Batch --> E1["gpt-5.4 / gpt-5.4-mini<br/>(EU DZ: gpt-4.1 / 4.1-mini)"]
-    E -- "Regional Standard" --> E2[gpt-5.1]
+    E -- "Regional Standard" --> E2["gpt-5.1 (footnote 4)<br/>retires 2027-07-13: short runway"]
     E -- No --> F{"Uses tools, and you can't<br/>move to the Responses API yet?"}
     F -- Yes --> F1["gpt-5.6-* or gpt-6-sol / gpt-6-luna /<br/>gpt-6.1-terra with reasoning_effort none"]
     F -- No --> G{"Coming from GPT-4.x and want<br/>minimal behavior change?"}
-    G -- Yes --> G1["gpt-5.1 or gpt-6-luna<br/>with reasoning_effort none"]
+    G -- Yes --> G1["gpt-6-luna with reasoning_effort none<br/>(gpt-5.1 only as a bridge: retires 2027-07-13)"]
     G -- No --> H["Shortlist GPT-5.6 / GPT-6.x / GPT-6.2<br/>and compare on your golden dataset"]
 ```
 
@@ -132,6 +143,32 @@ Summary only; see **[API Changes](api-changes-by-model.md)** and **[Responses AP
 | `*-chat` → `gpt-chat-latest` | Same v1 client | `reasoning_effort` not configurable | Preview: plan for snapshot changes |
 
 > **💡 Tip:** The repo's `call_model()` in `src/clients.py` adapts parameters per model and routes to the Responses API when the model requires it. See [API Changes](api-changes-by-model.md#how-this-repo-handles-it).
+
+### Prompt Migration Checklist
+
+Only items the official pages document:
+
+- [ ] **Revisit "be concise" and length instructions.** GPT-6.2 Astra's "writing tends to be more concise and direct by default. When migrating, revisit instructions like 'be concise' in your system prompt" ([OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model)).
+- [ ] **Use `verbosity` for output length** (`low`, `medium`, `high`): "more granular control over how concise the model's output is" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Then retest; OpenAI's Luna guide says to "adjust prompts, reasoning effort, and verbosity based on your evaluation results" ([OpenAI Luna guide](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna)).
+- [ ] **Drop step-by-step scaffolding for reasoning models.** They "work best when you give them a clear goal, firm constraints, and an explicit output contract. Unlike non-reasoning models, they don't need you to prescribe every intermediate step." Treat `reasoning_effort` "as a tuning knob rather than the first thing you reach for when quality drops" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)).
+- [ ] **Put stable instructions first, in one `developer` message.** On GPT-6.2, "put them in a developer message as the first item in input" to make them eligible for prompt caching; top-level `instructions` are appended after `input` ([OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model)). Don't send both a developer and a system message in one request ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)).
+
+### Prompt Caching After a Switch
+
+- Treat the cache as **cold** on the new model or deployment: re-baseline cost and latency after the switch, not on the first requests. Caches are built from earlier matching prefixes, are cleared after inactivity and aren't shared between Azure subscriptions ([prompt caching](https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching)). Whether a cache carries over between models isn't documented.
+- Capture `cached_tokens` (and, on GPT-5.6 and later Standard deployments, `cache_write_tokens`) in your baseline and candidate runs. "On GPT-5.6 models and later model families, cache writes can incur charges in addition to discounted cache reads" ([prompt caching](https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching)).
+- From GPT-5.6, `prompt_cache_options.ttl` (`30m` default, `12h` on supported Responses and Decisions API deployments) replaces `prompt_cache_retention` ([prompt caching](https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching)).
+
+### Provisioned (PTU) Deployments
+
+- **No auto-upgrade.** "Provisioned deployments are NOT auto-upgraded." Migrate in place or side by side, and "ensure quota is available for the target model before migrating" ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
+- **Check that the target has a Provisioned option.** The [GPT-6 announcement](https://azure.microsoft.com/en-us/blog/gpt-6-astra-sol-and-luna-for-production-agents-in-microsoft-foundry) (2026-09-22) lists Provisioned for **Astra and Sol only**, not gpt-6-luna; the [PTU sizing page](https://learn.microsoft.com/azure/foundry/openai/how-to/provisioned-throughput-sizing) (updated 2026-11-24) does list throughput parameters for gpt-6-luna. Sources disagree: confirm Provisioned region availability before you pick the GPT-4.x → gpt-6-luna path for a PTU workload. gpt-5.6-sol has "limited Global Provisioned coverage" ([retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)).
+- **Re-size for reasoning tokens.** "Reasoning tokens are billed as output tokens" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)), so size from the candidate's measured `output_tokens`, not the old model's. "For GPT-6 and newer models, use the normalized-token sizing method", which "accounts for cached input, cache writes, and context-specific token weights"; GPT-6 and newer "consume PTU capacity for cached tokens at their model-specific weights" ([PTU sizing](https://learn.microsoft.com/azure/foundry/openai/how-to/provisioned-throughput-sizing)).
+- **Multi-turn workloads:** on GPT-5.6 and GPT-6, `reasoning.context` defaults to `all_turns`, which "increases the tokens billed for a request"; set `current_turn` to keep the earlier behavior ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Measure both settings before sizing.
+
+### Batch Deployments
+
+gpt-5.6 "isn't offered for Batch" (footnote ⁴). Batch availability for GPT-6.x on Azure is **not documented**: the [Global and Data Zone Batch availability tables](https://learn.microsoft.com/azure/foundry/openai/how-to/batch) (updated 2026-06-05) list models up to gpt-5.4 and gpt-5.4-mini. Batch deployments migrate side by side ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
 
 ---
 

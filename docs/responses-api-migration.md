@@ -219,6 +219,26 @@ final = client.responses.create(
 
 > **📝 Note:** Stored completions (a Chat Completions feature) retired on 2026-10-15 ([stored completions retirement](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)). This is separate from the `store` parameter of the Responses API.
 
+### `store` and Data Retention
+
+- Stored responses: "By default, response data is retained for 30 days." You can delete a stored response by ID ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)). `previous_response_id` and background mode ("Background mode requires store=true") depend on stored responses.
+- `store=false` (stateless): your application keeps the output items, including encrypted reasoning items, and replays them; "Don't use previous_response_id for an unstored response." "Setting store=false isn't a blanket guarantee of zero retention across every service process"; see [Data, privacy, and security for Azure OpenAI](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/data-privacy) ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
+- Default: the [v1 REST reference](https://learn.microsoft.com/azure/ai-foundry/openai/reference-preview-latest#create-response) lists `store` ("Whether to store the generated model response for later retrieval via API") with default **True**. So a migrated call stores responses unless you send `store=False`. Decide this per workload and set it explicitly.
+
+### Switching Models Mid-Conversation (Canary, Rollback)
+
+A canary or a rollback can move an ongoing conversation to a different model. What's documented:
+
+- Learn: `reasoning.context` "renders available, **compatible** reasoning items from earlier turns", and "replaying an item makes compatible reasoning available" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning), [Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)). Which items are compatible across models isn't documented.
+- OpenAI: "Starting with GPT-6.2, the Responses API drops reasoning items after … certain model changes (including downgrades) … When the model loses access to reasoning items, answer quality can decline and the model may use more tokens to repeat earlier work" ([OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model)).
+- Gateways: "If you route through Azure API Management, validate encrypted reasoning replay across your configured backends before relying on it. If the service returns `invalid_encrypted_content`, inspect the error and the resource routing" ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
+
+> **⚠️ Important:** Cross-model reuse of `previous_response_id` or encrypted reasoning items is **not documented**: test it before relying on it. The safer default is to keep each conversation on one model (sticky routing per conversation) and switch models at conversation boundaries.
+
+### Behind an AI Gateway (APIM)
+
+With `api="auto"`, `call_model()` sends tool calls for models that need it to `/openai/v1/responses`. If your gateway (for example API Management) exposes only `chat/completions`, those GPT-6.x tool calls fail with **404**, and `call_model()` reports a route-not-found error. Expose the Responses path on the gateway and point the client at the gateway's v1 URL with `AZURE_OPENAI_BASE_URL` (used as-is, for example `https://YOUR-GATEWAY.azure-api.net/models/`); see [`src/clients.py`](../src/clients.py) and [Getting Started](getting-started.md#3-configure-environment-variables).
+
 ---
 
 ## Response Handling Checklist
@@ -240,6 +260,7 @@ From the [OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/la
 - GPT-6.2 drops reasoning items after prefix edits.
 - Replace `prompt_cache_retention` with `prompt_cache_options.ttl` (`"30m"`); on Azure Standard deployments you can opt in to `"12h"` ([GPT-6.2 announcement](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-2-astra-and-gpt-6-2-sol-now-generally-available-in-microsoft-foundry/4574122)).
 - Output is more concise: revisit "be concise" instructions.
+- Full prompt checklist (verbosity, no step-by-step scaffolding, cache after a switch): [Migration Paths](migration-paths.md#prompt-migration-checklist).
 
 ### Streaming
 
@@ -251,7 +272,7 @@ From the [OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/la
 
 Model router accepts Responses (`/openai/v1/responses`) and Chat Completions on resource and project endpoints ([model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router)).
 
-> **📝 Note:** Sources disagree on the status: Learn says model router "supports the Responses API natively" with no preview label ([what's new in model router](https://learn.microsoft.com/azure/foundry/foundry-models/whats-new-model-router)), while the [Ignite 2026 Foundry update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) says "Responses API (preview)". See [Model Router](model-router.md).
+> **📝 Note:** [Learn](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) lists Responses as supported for model router; the [Ignite 2026 devblog](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) calls it preview — test before relying on it. See [Model Router](model-router.md).
 
 ## Next Steps
 

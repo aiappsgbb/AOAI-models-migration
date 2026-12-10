@@ -173,3 +173,23 @@ def test_load_config_defaults(monkeypatch):
     assert config["model_deployment_name"] == "gpt-6-luna"
     assert config["deployments"]["gpt-6.2-sol"] == "contoso-gpt62-sol"
     assert config["deployments"]["model-router"] == "router-prod"
+
+
+def test_undocumented_lifecycle_is_unknown():
+    assert get_model_info("o1-mini").lifecycle == "unknown"
+    assert get_model_info("contoso-custom-model-x1").lifecycle == "unknown"
+
+
+def test_resolve_eval_model(monkeypatch):
+    from src.config import resolve_eval_model
+
+    monkeypatch.delenv("EVAL_MODEL", raising=False)
+    monkeypatch.delenv("EVAL_MODEL_DEPLOYMENT", raising=False)
+    assert resolve_eval_model() == ("gpt-6-luna", "gpt-6-luna")
+    monkeypatch.setenv("EVAL_MODEL_DEPLOYMENT", "judge-prod")
+    assert resolve_eval_model() == ("gpt-6-luna", "judge-prod")
+    monkeypatch.setenv("EVAL_MODEL", "gpt-4.1")
+    assert resolve_eval_model() == ("gpt-4.1", "judge-prod")
+    monkeypatch.delenv("EVAL_MODEL")
+    monkeypatch.setenv("EVAL_MODEL_DEPLOYMENT", "gpt-5.4-mini")  # legacy usage
+    assert resolve_eval_model() == ("gpt-5.4-mini", "gpt-5.4-mini")

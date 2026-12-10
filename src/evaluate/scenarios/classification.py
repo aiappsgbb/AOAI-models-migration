@@ -226,7 +226,8 @@ class ClassificationEvaluator(MigrationEvaluator):
                 {"role": "user", "content": tc.prompt},
             ],
             deployment=deployment,
-            max_tokens=50,
+            max_tokens=self.output_cap,
+            min_reasoning_tokens=0,
             temperature=0.0,
         )
         return (response.choices[0].message.content or "").strip().upper()
@@ -305,6 +306,7 @@ class ClassificationEvaluator(MigrationEvaluator):
                 response=source_pred,
                 query=f"Classify: {tc.prompt[:100]}",
                 deployment=self.judge_deployment,
+                instructions=tc.system_prompt,
             )
             target_relevance = _judge_response(
                 self.judge_client,
@@ -313,6 +315,7 @@ class ClassificationEvaluator(MigrationEvaluator):
                 response=target_pred,
                 query=f"Classify: {tc.prompt[:100]}",
                 deployment=self.judge_deployment,
+                instructions=tc.system_prompt,
             )
             source_scores["relevance"] = float(source_relevance.get("score", 0))
             target_scores["relevance"] = float(target_relevance.get("score", 0))

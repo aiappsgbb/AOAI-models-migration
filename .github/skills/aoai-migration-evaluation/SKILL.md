@@ -67,7 +67,7 @@ graph LR
 
 ## Choosing the Judge
 
-Repo default: **`gpt-6-luna`** via `EVAL_MODEL_DEPLOYMENT` (`DEFAULT_EVAL_MODEL` in `src/config.py`); override per call (`judge_model=`, `deployment=`). Keep the judge **fixed** across every run you compare; changing it changes scores.
+Repo default: **`gpt-6-luna`** via `EVAL_MODEL` (judge model id; `DEFAULT_EVAL_MODEL` in `src/config.py`) and optional `EVAL_MODEL_DEPLOYMENT` (deployment name, defaults to `EVAL_MODEL`); override per call (`MigrationEvaluator(judge_model=..., judge_deployment=...)`, `get_model_config(deployment=...)`). Keep the judge **fixed** across every run you compare; changing it changes scores.
 
 | Feature | Documented judge requirement | `gpt-6-luna` OK? |
 |---|---|---|
@@ -89,15 +89,16 @@ Repo default: **`gpt-6-luna`** via `EVAL_MODEL_DEPLOYMENT` (`DEFAULT_EVAL_MODEL`
 from src.evaluate.core import MigrationEvaluator
 
 evaluator = MigrationEvaluator(
-    source_model="gpt-5.1",
-    target_model="gpt-6-luna",
+    source_model="gpt-4o",
+    target_model="gpt-6-sol",              # judge (gpt-6-luna) must differ from both
+    target_reasoning_effort="low",          # per-side effort and verbosity: source_/target_reasoning_effort, source_/target_verbosity
     test_cases="data/golden_rag.jsonl",
     metrics=["coherence", "relevance", "groundedness"],
-    # judge_model defaults to EVAL_MODEL_DEPLOYMENT or "gpt-6-luna"
+    # judge_model defaults to EVAL_MODEL or "gpt-6-luna"; judge_deployment to EVAL_MODEL_DEPLOYMENT
 )
 report = evaluator.run()
 report.print_report()
-report.save("gpt51_vs_gpt6luna.json")   # create data/results/ first if you keep audit trails there
+report.save("gpt4o_vs_gpt6sol.json")   # create data/results/ first if you keep audit trails there
 ```
 
 Calls go through `call_model()`, so tool-calling cases on GPT-6.x are routed to the Responses API automatically. Scenario factories: `create_rag_evaluator`, `create_tool_calling_evaluator`, `create_translation_evaluator`, `create_classification_evaluator` (`src/evaluate/scenarios`). Golden files: 54 cases across RAG, classification, tool calling, translation, summarization, agent, multi-turn in `data/`.
@@ -109,12 +110,12 @@ Custom criteria: `create_judge_evaluator(name, criteria)` (`src/evaluate/custom.
 ```python
 from src.evaluate.local_eval import get_model_config, compare_local
 
-model_config = get_model_config()            # judge = EVAL_MODEL_DEPLOYMENT (gpt-6-luna)
+model_config = get_model_config()            # judge = EVAL_MODEL_DEPLOYMENT, else EVAL_MODEL (gpt-6-luna)
 source_items, target_items = evaluator.collect()
 result = compare_local(source_items, target_items,
                        metrics=["coherence", "relevance", "groundedness"],
                        model_config=model_config,
-                       source_label="gpt-5.1", target_label="gpt-6-luna")
+                       source_label="gpt-4o", target_label="gpt-6-sol")
 ```
 
 Direct SDK use: `evaluate(data=..., evaluators={"coherence": CoherenceEvaluator(model_config=...)}, evaluator_config={"default": {"column_mapping": {"query": "${data.query}", "response": "${data.response}"}}})`. Optional `azure_ai_project=` logs results to Foundry.
@@ -131,7 +132,7 @@ from azure.identity import DefaultAzureCredential
 project = AIProjectClient(endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
                           credential=DefaultAzureCredential())
 client = project.get_openai_client()
-judge = os.environ.get("EVAL_MODEL_DEPLOYMENT", "gpt-6-luna")
+judge = os.getenv("EVAL_MODEL_DEPLOYMENT") or os.getenv("EVAL_MODEL", "gpt-6-luna")
 
 eval_obj = client.evals.create(
     name="upgrade-quality-gate",
@@ -283,7 +284,8 @@ Dataset size: smoke 10–20 rows; pre-production 100–500; full regression 500+
 | Variable | Use |
 |---|---|
 | `AZURE_OPENAI_ENDPOINT` | Model and judge endpoint (Entra by default) |
-| `EVAL_MODEL_DEPLOYMENT` | Judge deployment (default `gpt-6-luna`) |
+| `EVAL_MODEL` | Judge model id (default `gpt-6-luna`) |
+| `EVAL_MODEL_DEPLOYMENT` | Judge deployment name, if it differs from `EVAL_MODEL` |
 | `AZURE_AI_PROJECT_ENDPOINT` | Foundry project for cloud evals |
 | `AZURE_OPENAI_TOKEN_SCOPE` | Optional Entra scope override |
 | `GPT6_LUNA_DEPLOYMENT`, `GPT62_SOL_DEPLOYMENT`, `GPT51_DEPLOYMENT`, … | Model deployments (`DEPLOYMENT_ENV_VARS` in `src/config.py`) |

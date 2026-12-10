@@ -365,7 +365,8 @@ class ToolCallingEvaluator(MigrationEvaluator):
             messages,
             deployment=deployment,
             tools=tc.tools,
-            max_tokens=1024,
+            max_tokens=self.output_cap,
+            min_reasoning_tokens=0,
             temperature=0.0,
         )
 
@@ -469,6 +470,7 @@ class ToolCallingEvaluator(MigrationEvaluator):
                 response=source_text,
                 query=tc.prompt,
                 deployment=self.judge_deployment,
+                instructions=tc.system_prompt,
             )
             target_relevance = _judge_response(
                 self.judge_client,
@@ -477,6 +479,7 @@ class ToolCallingEvaluator(MigrationEvaluator):
                 response=target_text,
                 query=tc.prompt,
                 deployment=self.judge_deployment,
+                instructions=tc.system_prompt,
             )
             source_scores["relevance"] = float(source_relevance.get("score", 0))
             target_scores["relevance"] = float(target_relevance.get("score", 0))

@@ -96,7 +96,7 @@ Per-request controls need the header `Foundry-Features: ModelRouterControls=V1Pr
 
 Source: [model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router).
 
-> **📝 Note:** Sources disagree on Responses API status: [model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) and [what's new in model router](https://learn.microsoft.com/azure/foundry/foundry-models/whats-new-model-router) list it without a preview label ("supports the Responses API natively"), while the [Ignite 2026 Foundry update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) says "call the router through the Responses API (preview), Chat Completions, or the Messages API (preview)". Treat it as unconfirmed GA.
+> **📝 Note:** [Learn](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) lists Responses as supported for model router; the [Ignite 2026 devblog](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) calls it preview — test before relying on it.
 
 ## Regions, Limits and Billing
 

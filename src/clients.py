@@ -178,6 +178,21 @@ class Message:
     content: str | None
     tool_calls: list[ToolCall] | None = None
     role: str = "assistant"
+    # Raw Responses API output items (reasoning, function_call, message). When
+    # this message is appended to the conversation, they're replayed verbatim on
+    # the next Responses call so reasoning carries across tool-calling turns.
+    output_items: list[Any] | None = field(default=None, repr=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Chat Completions style dict (tool_calls included)."""
+        d: dict[str, Any] = {"role": self.role, "content": self.content}
+        if self.tool_calls:
+            d["tool_calls"] = [
+                {"id": tc.id, "type": "function",
+                 "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
+                for tc in self.tool_calls
+            ]
+        return d
 
 
 @dataclass
@@ -193,6 +208,7 @@ class Usage:
     completion_tokens: int = 0
     total_tokens: int = 0
     reasoning_tokens: int = 0
+    cached_tokens: int = 0
 
 
 @dataclass
@@ -254,16 +270,22 @@ def _normalize_responses(response: Any) -> NormalizedResponse:
     usage = Usage()
     if raw_usage is not None:
         details = _get(raw_usage, "output_tokens_details") or {}
+        in_details = _get(raw_usage, "input_tokens_details") or {}
         usage = Usage(
             prompt_tokens=_get(raw_usage, "input_tokens", 0) or 0,
             completion_tokens=_get(raw_usage, "output_tokens", 0) or 0,
             total_tokens=_get(raw_usage, "total_tokens", 0) or 0,
             reasoning_tokens=_get(details, "reasoning_tokens", 0) or 0,
+            cached_tokens=_get(in_details, "cached_tokens", 0) or 0,
         )
 
     return NormalizedResponse(
         choices=[Choice(
-            message=Message(content=output_text, tool_calls=tool_calls or None),
+            message=Message(
+                content=output_text,
+                tool_calls=tool_calls or None,
+                output_items=list(_get(response, "output", None) or []),
+            ),
             finish_reason=finish_reason,
         )],
         output_text=output_text,
@@ -284,8 +306,18 @@ _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 def adapt_reasoning_effort(info: ModelInfo, effort: str | None) -> str | None:
     """Map a requested reasoning_effort to one the model accepts (None = omit)."""
-    if effort is None or info.reasoning_efforts is None:
-        return effort
+    if effort is None:
+        return None
+    if info.reasoning_efforts is None:
+        if info.known:  # model router: the router drops it if the selected model can't use it
+            return effort
+        _warn_once(
+            (info.name, "effort-unknown"),
+            "Model '%s' isn't in the registry; not sending reasoning_effort='%s'. "
+            "Pass the model id as model_name (deployment names go in deployment=).",
+            info.name, effort,
+        )
+        return None
     if not info.reasoning_efforts:
         logger.info("Model '%s' doesn't accept reasoning_effort; dropping it.", info.name)
         return None
@@ -308,27 +340,89 @@ def adapt_reasoning_effort(info: ModelInfo, effort: str | None) -> str | None:
     return mapped
 
 
-def _apply_reasoning_budget(info: ModelInfo, params: dict[str, Any], effort: str | None) -> None:
+def _needs_reasoning_floor(info: ModelInfo, effort: str | None) -> bool:
+    return info.is_reasoning and (effort or info.default_effort) != "none"
+
+
+def effective_max_tokens(
+    model_name: str,
+    max_tokens: int,
+    reasoning_effort: str | None = None,
+    min_reasoning_tokens: int | None = None,
+) -> int:
+    """Token cap ``call_model`` would actually send for this model and effort.
+
+    Useful to give both sides of an A/B comparison the same cap.
+    """
+    floor = REASONING_MIN_OUTPUT_TOKENS if min_reasoning_tokens is None else min_reasoning_tokens
+    info = get_model_info(model_name)
+    effort = adapt_reasoning_effort(info, reasoning_effort)
+    if floor and _needs_reasoning_floor(info, effort):
+        return max(max_tokens, floor)
+    return max_tokens
+
+
+def _apply_reasoning_budget(
+    info: ModelInfo, params: dict[str, Any], effort: str | None, floor: int
+) -> None:
     """Raise small token caps on reasoning models so reasoning can't consume all output."""
-    if not info.is_reasoning or (effort or info.default_effort) == "none":
+    if not floor or not _needs_reasoning_floor(info, effort):
         return
     for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
         value = params.get(key)
-        if isinstance(value, int) and value < REASONING_MIN_OUTPUT_TOKENS:
+        if isinstance(value, int) and value < floor:
             _warn_once(
                 (info.name, "budget"),
                 "Raising %s from %d to %d for reasoning model '%s' (Learn: reserve at "
-                "least 25,000 tokens for reasoning and output).",
-                key, value, REASONING_MIN_OUTPUT_TOKENS, info.name,
+                "least 25,000 tokens for reasoning and output). Pass "
+                "min_reasoning_tokens=0 to opt out.",
+                key, value, floor, info.name,
             )
-            params[key] = REASONING_MIN_OUTPUT_TOKENS
+            params[key] = floor
 
 
-def adapt_messages(info: ModelInfo, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Use the 'developer' role for reasoning models (never both system and developer)."""
+_REPLAY_KEY = "_responses_output"
+
+
+def _to_plain(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {k: _to_plain(v) for k, v in obj.items() if v is not None}
+    if isinstance(obj, (list, tuple)):
+        return [_to_plain(v) for v in obj]
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump(exclude_none=True)
+    if hasattr(obj, "__dict__"):
+        return {k: _to_plain(v) for k, v in vars(obj).items() if v is not None}
+    return obj
+
+
+def _message_to_dict(m: Any) -> dict[str, Any]:
+    """Accept dicts, NormalizedResponse messages and SDK message objects."""
+    if isinstance(m, dict):
+        return m
+    if isinstance(m, Message):
+        d = m.to_dict()
+        if m.output_items:
+            d[_REPLAY_KEY] = m.output_items
+        return d
+    if hasattr(m, "model_dump"):
+        return m.model_dump(exclude_none=True)
+    raise TypeError(f"Unsupported message type: {type(m).__name__}")
+
+
+def adapt_messages(info: ModelInfo, messages: list[Any]) -> list[dict[str, Any]]:
+    """Normalize messages to dicts and use the 'developer' role for reasoning models.
+
+    Never sends both a system and a developer message.
+    """
+    out = [_message_to_dict(m) for m in messages]
     if not info.uses_developer_role:
-        return list(messages)
-    return [{**m, "role": "developer"} if m.get("role") == "system" else m for m in messages]
+        return out
+    return [{**m, "role": "developer"} if m.get("role") == "system" else m for m in out]
+
+
+def _strip_replay(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in m.items() if k != _REPLAY_KEY} for m in messages]
 
 
 def adapt_chat_params(info: ModelInfo, params: dict[str, Any]) -> dict[str, Any]:
@@ -378,10 +472,20 @@ def _to_responses_content(content: Any) -> Any:
     return parts
 
 
-def messages_to_responses_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Convert Chat Completions messages to Responses API input items."""
+def messages_to_responses_input(messages: list[Any]) -> list[dict[str, Any]]:
+    """Convert Chat Completions messages to Responses API input items.
+
+    Assistant messages returned by a previous Responses call (``Message`` with
+    ``output_items``) are replayed as their original output items (reasoning,
+    function_call, message), so reasoning carries across tool-calling turns
+    without ``previous_response_id``. With ``store=False`` the reasoning items
+    carry ``encrypted_content`` (returned by default), which is replayed as is.
+    """
     items: list[dict[str, Any]] = []
-    for m in messages:
+    for m in (_message_to_dict(x) for x in messages):
+        if m.get(_REPLAY_KEY):
+            items.extend(_to_plain(item) for item in m[_REPLAY_KEY])
+            continue
         role = m.get("role")
         if role == "tool":
             items.append({
@@ -455,7 +559,11 @@ def build_responses_kwargs(
             params.pop(p, None)
     for p in _RESPONSES_UNSUPPORTED:
         if params.pop(p, None) is not None:
-            logger.debug("Dropped '%s' (not supported by the Responses API).", p)
+            if p in ("stop", "n"):
+                _warn_once((info.name, f"drop-{p}"),
+                           "Dropped '%s': not supported by the Responses API.", p)
+            else:
+                logger.debug("Dropped '%s' (not supported by the Responses API).", p)
 
     kwargs.update(params)
     return kwargs
@@ -489,6 +597,7 @@ def call_model(
     verbosity: str | None = None,
     routing_config: dict[str, Any] | None = None,
     api: ApiChoice = "auto",
+    min_reasoning_tokens: int | None = REASONING_MIN_OUTPUT_TOKENS,
     **params: Any,
 ) -> Any:
     """
@@ -499,7 +608,10 @@ def call_model(
         model_name: Model name used for capability lookup (e.g. "gpt-6.2-sol",
             "model-router", "auto"). Always pass the model, not the deployment
             name: custom deployment names (e.g. "mr-prod") aren't classified.
-        messages: Chat Completions style messages.
+        messages: Chat Completions style messages. Assistant messages returned
+            by ``call_model`` (``resp.choices[0].message``) can be appended
+            directly; on the Responses path their output items (incl.
+            reasoning) are replayed on the next turn.
         deployment: Deployment name sent to the API if different from ``model_name``.
         tools: Function tools in Chat Completions format (converted for Responses).
         reasoning_effort: none/minimal/low/medium/high/xhigh/max; mapped to the
@@ -511,8 +623,12 @@ def call_model(
             ``needs_responses_api()`` is True; "chat" / "responses" force one.
         **params: Other Chat Completions parameters (max_tokens, temperature,
             response_format, tool_choice, ...). Unsupported ones are dropped.
-            On reasoning models, max token caps below 25,000 are raised to
-            ``REASONING_MIN_OUTPUT_TOKENS`` unless the effort is "none".
+        min_reasoning_tokens: Floor for the token cap on reasoning models when
+            the effort isn't "none" (default 25,000, per Learn guidance).
+            ``0`` or ``None`` disables it. See ``effective_max_tokens``.
+
+    Raises:
+        NotImplementedError: ``stream=True`` on the Responses path.
 
     Returns:
         The Chat Completions response, or a ``NormalizedResponse`` with the same
@@ -521,7 +637,7 @@ def call_model(
     info = get_model_info(model_name)
     effort = adapt_reasoning_effort(info, reasoning_effort)
     params = dict(params)
-    _apply_reasoning_budget(info, params, effort)
+    _apply_reasoning_budget(info, params, effort, min_reasoning_tokens or 0)
 
     use_responses = api == "responses" or (
         api == "auto" and needs_responses_api(model_name, bool(tools), effort)
@@ -530,6 +646,11 @@ def call_model(
 
     try:
         if use_responses:
+            if params.get("stream"):
+                raise NotImplementedError(
+                    "stream=True isn't supported when call_model routes to the Responses "
+                    "API; call client.responses.create(stream=True) directly."
+                )
             kwargs = build_responses_kwargs(info, messages, params, tools, effort, verbosity)
             _apply_routing_config(info, kwargs, routing_config)
             logger.debug("Routing '%s' to the Responses API.", target)
@@ -545,50 +666,56 @@ def call_model(
         _apply_routing_config(info, kwargs, routing_config)
         return client.chat.completions.create(
             model=target,
-            messages=adapt_messages(info, messages),
+            messages=_strip_replay(adapt_messages(info, messages)),
             **kwargs,
         )
+    except NotImplementedError:
+        raise
     except Exception as e:
         _raise_actionable(e, target, model_name)
         raise
 
 
 def _raise_actionable(e: Exception, target: str, model_name: str) -> None:
-    error_msg = str(e)
+    """Re-raise HTTP errors (by status code) with an actionable message."""
+    status = getattr(e, "status_code", None)
+    if status is None:
+        return
     headers = getattr(getattr(e, "response", None), "headers", None) or {}
-    if headers.get("x-ms-budget-cause") == "budget_exceeded":
+    body = getattr(e, "body", None)
+    detail = json.dumps(body) if isinstance(body, (dict, list)) else str(body or e)
+    if status == 429 and headers.get("x-ms-budget-cause") == "budget_exceeded":
         raise RuntimeError(
             f"Request to '{target}' blocked by a Foundry cost control budget (HTTP 429, "
             f"x-ms-budget-cause: budget_exceeded). Raise or reset the budget."
         ) from e
-    if "410" in error_msg:
+    if status == 410:
         raise RuntimeError(
             f"Model behind '{target}' is retired (410 Gone). Move to the replacement "
             f"model; see get_model_info('{model_name}').replacement."
         ) from e
-    body = getattr(e, "body", None)
-    detail = f"{error_msg} {json.dumps(body) if isinstance(body, (dict, list)) else body or ''}"
-    status = getattr(e, "status_code", None)
-    is_404 = status == 404 or "404" in error_msg
-    if is_404 and "DeploymentNotFound" not in detail and (
-        "OperationNotFound" in detail or "Resource not found" in detail
-    ):
+    if status == 404:
+        if "DeploymentNotFound" in detail:
+            env_var = DEPLOYMENT_ENV_VARS.get(
+                get_model_info(model_name).name,
+                model_name.upper().replace("-", "_").replace(".", "") + "_DEPLOYMENT",
+            )
+            raise RuntimeError(
+                f"Deployment '{target}' not found. "
+                f"Check your deployment name in Azure portal or .env file. "
+                f"Available env vars: {env_var}"
+            ) from e
+        if "OperationNotFound" in detail or "Resource not found" in detail:
+            raise RuntimeError(
+                f"Route not found (404) for '{target}': the endpoint or gateway doesn't "
+                f"expose this path. Check AZURE_OPENAI_ENDPOINT, or set AZURE_OPENAI_BASE_URL "
+                f"to the gateway's v1 URL (used as-is, e.g. https://<apim>.azure-api.net/models/)."
+            ) from e
         raise RuntimeError(
-            f"Route not found (404) for '{target}': the endpoint or gateway doesn't expose "
-            f"this path. Check AZURE_OPENAI_ENDPOINT, or set AZURE_OPENAI_BASE_URL to the "
-            f"gateway's v1 URL (used as-is, e.g. https://<apim>.azure-api.net/models/)."
+            f"Not found (404) for '{target}': check the deployment name and the endpoint "
+            f"or gateway base URL. Details: {detail[:200]}"
         ) from e
-    if "DeploymentNotFound" in detail or is_404:
-        env_var = DEPLOYMENT_ENV_VARS.get(
-            get_model_info(model_name).name,
-            model_name.upper().replace("-", "_").replace(".", "") + "_DEPLOYMENT",
-        )
-        raise RuntimeError(
-            f"Deployment '{target}' not found. "
-            f"Check your deployment name in Azure portal or .env file. "
-            f"Available env vars: {env_var}"
-        ) from e
-    if "401" in error_msg or "AuthenticationError" in error_msg:
+    if status == 401:
         raise RuntimeError(
             f"Authentication failed for '{target}'. "
             f"Run 'az login' for Entra ID auth, or check your API key."

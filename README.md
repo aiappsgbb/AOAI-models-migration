@@ -17,11 +17,12 @@
 | What | Status | Source |
 |---|---|---|
 | **gpt-4o** 2024-05-13 | Retires **2027-01-14**; 2024-08-06 and 2024-11-20 retire 2027-04-14. Official replacement: gpt-5.1 | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) |
+| **⚠️ gpt-5.1 runway trap** | gpt-4o 2024-05-13 on Global Standard / Data Zone Standard auto-upgrades to gpt-5.1 on 2027-01-14, and **gpt-5.1 retires 2027-07-13**: a second migration about 6 months later (the Regional Standard suggestion for gpt-5.6 is also gpt-5.1). Prefer a target with a longer runway | [Migration Paths](docs/migration-paths.md#the-gpt-51-runway-trap) |
 | **gpt-4o-mini, gpt-4.1, gpt-4.1-mini, gpt-4.1-nano** | Retire **2027-04-14**, no replacement listed | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) |
 | **o-series** (o1, o3, o3-mini, o4-mini, ...) | Retirement date 2026-11-19 has passed; replaced by gpt-5.6-sol / gpt-5.6-terra. Don't target them | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) |
 | **gpt-5.x-chat** | Retired 2026-06-29; replaced by gpt-chat-latest (Preview) | [Retired models](https://learn.microsoft.com/azure/foundry/openai/concepts/retired-models) |
 | **Current GA families** | GPT-5.5, GPT-5.6 (sol / terra / luna), GPT-6 (astra / sol / luna), GPT-6.1 (sol / terra), GPT-6.2 (astra / sol, GA 2026-11-17) | [Migration Paths](docs/migration-paths.md) |
-| **Breaking change** | gpt-6-astra, gpt-6.1-sol and gpt-6.2-* **fail on any Chat Completions request with tools**; use the Responses API | [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) |
+| **Breaking change** | gpt-6-astra, gpt-6.1-sol and gpt-6.2-* **fail on any Chat Completions request with tools**; gpt-6-sol, gpt-6-luna and gpt-6.1-terra accept tools there only with `reasoning_effort: none`; use the Responses API | [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) |
 | **Model router** | Version 2025-11-18 GA (45-model pool); Auto (`model="auto"`, no deployment) preview | [Model Router](docs/model-router.md) |
 | **Ignite 2026 evaluation** | Multi-turn evaluation and Insights GA; rubric evaluators, human annotation, Microsoft-Decision-1 judge preview | [Ignite 2026 update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) |
 | **Retired APIs** | `azure-ai-inference` package and Assistants API (2026-08-26), stored completions (2026-10-15) | [API Changes](docs/api-changes-by-model.md#retired-sdks-and-apis) |
@@ -60,7 +61,7 @@ evaluator = MigrationEvaluator(
     target_model="gpt-6.2-sol",
     test_cases="data/golden_rag.jsonl",  # 10 RAG test cases included
     metrics=["coherence", "fluency", "relevance", "groundedness"],
-)  # judge: EVAL_MODEL_DEPLOYMENT, default gpt-6-luna
+)  # judge: EVAL_MODEL (default gpt-6-luna); EVAL_MODEL_DEPLOYMENT if the deployment name differs
 report = evaluator.run()
 report.print_report()
 ```
@@ -187,9 +188,9 @@ npx skills add aiappsgbb/AOAI-models-migration
 |---|---|---|
 | **Is this only for GPT-4o / GPT-4.1?** | No. The same method covers any upgrade: GPT-5.x → GPT-6.x, o-series → GPT-5.6, or a pinned model → model router. | [Migration Paths](docs/migration-paths.md) |
 | **Can I just rely on auto-upgrade?** | No. Microsoft calls it "only a safety net for pay-as-you-go deployments, not a migration plan"; Provisioned deployments aren't auto-upgraded. | [Retirement Timeline](docs/retirement-timeline.md#update-policies-and-auto-upgrade) |
-| **Do I have to move to the Responses API?** | Only for some cases: tools on gpt-6-astra, gpt-6.1-sol and gpt-6.2-* require it. Chat Completions remains supported; `call_model()` switches automatically. | [Responses API Migration](docs/responses-api-migration.md) |
+| **Do I have to move to the Responses API?** | Only for some cases: tools on gpt-6-astra, gpt-6.1-sol and gpt-6.2-*; tools on gpt-6-sol, gpt-6-luna and gpt-6.1-terra unless effort is `none`; tools on gpt-5.6 with an explicit effort other than `none`; and any `max` effort. gpt-6-astra, gpt-6.1-sol and gpt-6.2-* also reject `reasoning_effort: none` (documented, and confirmed for gpt-6.2-sol and gpt-6-astra in our December 2026 live test). Chat Completions remains supported; `call_model()` switches automatically. | [Responses API Migration](docs/responses-api-migration.md) |
 | **Should I pin a model or use model router?** | Router for mixed workloads where the selected model may vary; pin for fixed behavior, audio input, the largest context or gpt-6.2 (not in the pool). Evaluate both. | [Model Router](docs/model-router.md) |
-| **Which judge model should I use?** | Default `gpt-6-luna` (`EVAL_MODEL_DEPLOYMENT`); it must differ from the models you compare. | [Evaluation Guide](docs/evaluation-guide.md#choosing-the-judge-model) |
+| **Which judge model should I use?** | Default `gpt-6-luna` (`EVAL_MODEL`, plus `EVAL_MODEL_DEPLOYMENT` if your deployment name differs); it must differ from the models you compare. | [Evaluation Guide](docs/evaluation-guide.md#choosing-the-judge-model) |
 | **How do I check *my* business rules, not generic quality?** | Write a rubric evaluator (preview) with weighted dimensions and run it on both models. | [Rubric Evaluation](docs/rubric-evaluation.md) |
 | **My prompts were tuned for the old model. Now what?** | For Foundry agents, Agent Optimizer generates and scores candidate instructions on your dataset. | [Agent Optimizer](docs/agent-optimizer.md) |
 | **Do I need new datasets each time?** | No. Mine production traffic once (gateway logs, traces) and reuse it every cycle. Stored completions retired on 2026-10-15. | [Building Golden Datasets](docs/building-golden-datasets.md) |

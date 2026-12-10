@@ -79,7 +79,8 @@ pip install "azure-ai-projects>=2.2.0" azure-identity openai
 ```bash
 # .env
 AZURE_AI_PROJECT_ENDPOINT=https://your-project.services.ai.azure.com/api/projects/proj-default
-EVAL_MODEL_DEPLOYMENT=gpt-6-luna   # judge deployment (repo default)
+EVAL_MODEL=gpt-6-luna              # judge model (repo default)
+# EVAL_MODEL_DEPLOYMENT=judge-prod  # judge deployment name, if it differs
 ```
 
 > **⚠️ Important — pin the judge.** Every run under one eval definition should use the same judge deployment, or the scores aren't comparable. The repo's default judge is `gpt-6-luna`. Some features document narrower judge lists (for example, quality rubric evaluators don't list GPT-5.6 or GPT-6.x judges), and model router can never be the judge. See [Choosing the judge model](evaluation-guide.md#choosing-the-judge-model).
@@ -99,7 +100,7 @@ project_client = AIProjectClient(
 )
 client = project_client.get_openai_client()
 
-model_deployment = os.environ["EVAL_MODEL_DEPLOYMENT"]
+model_deployment = os.getenv("EVAL_MODEL_DEPLOYMENT") or os.getenv("EVAL_MODEL", "gpt-6-luna")
 
 # Define testing criteria — these are your quality standards
 testing_criteria = [
@@ -374,12 +375,12 @@ eval_id = foundry.create_eval(
 # Step 2: Collect responses from both models
 from src.evaluate.scenarios import create_rag_evaluator
 
-evaluator = create_rag_evaluator("gpt-4o", "gpt-5.1")
+evaluator = create_rag_evaluator("gpt-4o", "gpt-6-sol")
 source_items, target_items = evaluator.collect()
 
 # Step 3: Create runs for each model
 source_run_id = foundry.run_eval(eval_id, source_items, run_name="gpt-4o_baseline")
-target_run_id = foundry.run_eval(eval_id, target_items, run_name="gpt-5.1_candidate")
+target_run_id = foundry.run_eval(eval_id, target_items, run_name="gpt-6-sol_candidate")
 
 # Step 4: Wait and get results
 source_result = foundry.wait_for_completion(eval_id, source_run_id)
@@ -519,6 +520,7 @@ jobs:
           "
         env:
           AZURE_AI_PROJECT_ENDPOINT: ${{ secrets.AZURE_AI_PROJECT_ENDPOINT }}
+          EVAL_MODEL: ${{ vars.EVAL_MODEL }}
           EVAL_MODEL_DEPLOYMENT: ${{ vars.EVAL_MODEL_DEPLOYMENT }}
 ```
 

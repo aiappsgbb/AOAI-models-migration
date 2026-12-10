@@ -430,8 +430,8 @@ evaluators = {
 
 # 3. Submit the evaluation
 evaluation = Evaluation(
-    display_name="gpt-5.1 upgrade eval",
-    description="Pre-upgrade evaluation comparing gpt-4o → gpt-5.1",
+    display_name="gpt-6-sol upgrade eval",
+    description="Pre-upgrade evaluation comparing gpt-4o → gpt-6-sol",
     data=InputDataset(id=data_id),
     evaluators=evaluators,
 )
@@ -754,7 +754,7 @@ deployment against a candidate replacement.
 
 ## Environment Variables Required
 - AZURE_OPENAI_ENDPOINT (Entra ID auth; API key only as fallback)
-- EVAL_MODEL_DEPLOYMENT (judge, default gpt-6-luna)
+- EVAL_MODEL (judge model, default gpt-6-luna); EVAL_MODEL_DEPLOYMENT if the judge deployment name differs
 - AZURE_AI_PROJECT_ENDPOINT (Foundry project URL)
 - CURRENT_MODEL_DEPLOYMENT, CANDIDATE_MODEL_DEPLOYMENT
 
@@ -981,7 +981,7 @@ From the [Ignite 2026 Foundry announcement](https://devblogs.microsoft.com/found
 |---|---|---|
 | GPT-6.2 Astra and GPT-6.2 Sol | GA ([announcement](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-2-astra-and-gpt-6-2-sol-now-generally-available-in-microsoft-foundry/4574122), 2026-11-17) | New target models. Function tools need the Responses API; not yet in the retirement schedule or the model router pool. See [Migration Paths](migration-paths.md). |
 | Model router **Auto** (`model="auto"`) | Preview | Upgrade-free option for workloads that tolerate per-request model choice. [Model Router guide](model-router.md). |
-| Model router on the Responses API | **Conflict:** Learn lists Responses with no preview label ("supports the Responses API natively"); the Ignite post says "Responses API (preview)" | Test before relying on it in production. |
+| Model router on the Responses API | [Learn](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) lists Responses as supported for model router; the [Ignite 2026 devblog](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) calls it preview — test before relying on it. | Decides whether router and pinned models can share the Responses code path. |
 | Automatic model selection with model router in AI Gateway | Preview (AI Gateway itself is GA) | Gateway-level routing for platform teams. |
 | Insights; multi-turn evaluation | GA | Production monitoring after rollout; conversation-level regressions. [Evaluation Guide](evaluation-guide.md#insights-and-human-annotation). |
 | Rubric evaluators; human annotation | Preview (quality rubric status: sources disagree) | Your business rules as a release gate. [Rubric Evaluation](rubric-evaluation.md). |

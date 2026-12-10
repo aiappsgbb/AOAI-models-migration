@@ -28,7 +28,7 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 
-from src.config import DEFAULT_EVAL_MODEL, get_model_info
+from src.config import get_model_info, resolve_eval_model
 
 # Suppress verbose SDK logs (promptflow execution.bulk, Run Summary, etc.)
 os.environ["PF_LOGGING_LEVEL"] = "CRITICAL"
@@ -93,7 +93,8 @@ def get_model_config(
 
     Args:
         endpoint: Azure OpenAI endpoint. Falls back to AZURE_OPENAI_ENDPOINT env var.
-        deployment: Evaluator model deployment. Falls back to EVAL_MODEL_DEPLOYMENT env var.
+        deployment: Evaluator model deployment. Falls back to EVAL_MODEL_DEPLOYMENT,
+            then EVAL_MODEL (default gpt-6-luna).
         api_key: API key (optional). If not provided, Entra ID is used.
 
     Returns:
@@ -102,7 +103,7 @@ def get_model_config(
     load_dotenv()
 
     endpoint = endpoint or os.getenv("AZURE_OPENAI_ENDPOINT")
-    deployment = deployment or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL)
+    deployment = deployment or resolve_eval_model()[1]
 
     if not endpoint:
         raise ValueError("endpoint required (or set AZURE_OPENAI_ENDPOINT)")
@@ -170,13 +171,16 @@ def _build_evaluator(metric: str, model_config: dict):
 
     Reasoning judges (gpt-6-luna, the default) reject temperature and need
     max_completion_tokens; the SDK switches with ``is_reasoning_model=True``.
-    The judge is looked up by deployment name; unknown names are treated as
-    reasoning models (safe for non-reasoning v1 models too).
+    The judge is looked up by deployment name, falling back to ``EVAL_MODEL``
+    for custom deployment names.
     """
     cls, needs_model = _get_evaluator_class(metric)
     if not needs_model:
         return cls()
     info = get_model_info(model_config.get("azure_deployment", ""))
+    if not info.known:
+        # Custom deployment name: classify by the judge model id (EVAL_MODEL).
+        info = get_model_info(resolve_eval_model()[0])
     if not info.sampling_params_supported:
         return cls(model_config=model_config, is_reasoning_model=True)
     return cls(model_config=model_config)

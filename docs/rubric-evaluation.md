@@ -90,7 +90,7 @@ The [Quality rubric evaluators](https://learn.microsoft.com/azure/foundry/concep
 | gpt-5.4-mini | Recommended (best balance of performance and cost) |
 | gpt-4.1, gpt-4o | Acceptable |
 
-> **⚠️ Important — this repo's default judge isn't on that list.** This repo's default judge is `gpt-6-luna` (`EVAL_MODEL_DEPLOYMENT`). GPT-5.6, GPT-6.x and Microsoft-Decision-1 **are not listed** as quality-rubric judges, so support for them as rubric judges is **not documented**. For rubric evaluators, set the judge deployment to a listed model (for example `gpt-5.4-mini`) until the page lists newer models. Also keep in mind that the listed models have their own retirement dates (for example gpt-4o and gpt-4.1 retire in 2027, per the [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)). Don't pick a judge that will retire before your evaluation history ends.
+> **⚠️ Important — this repo's default judge isn't on that list.** This repo's default judge is `gpt-6-luna` (`EVAL_MODEL`). GPT-5.6, GPT-6.x and Microsoft-Decision-1 **are not listed** as quality-rubric judges, so support for them as rubric judges is **not documented**. For rubric evaluators, set the judge deployment to a listed model (for example `gpt-5.4-mini`) until the page lists newer models. Also keep in mind that the listed models have their own retirement dates (for example gpt-4o and gpt-4.1 retire in 2027, per the [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)). Don't pick a judge that will retire before your evaluation history ends.
 
 ---
 

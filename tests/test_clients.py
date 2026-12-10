@@ -236,7 +236,8 @@ def test_call_model_auto_router():
 
 def test_call_model_not_found_is_actionable():
     client = MagicMock()
-    client.chat.completions.create.side_effect = Exception("Error code: 404 DeploymentNotFound")
+    client.chat.completions.create.side_effect = _HttpError(
+        "Error code: 404", {"error": {"code": "DeploymentNotFound"}})
     with pytest.raises(RuntimeError, match="GPT62_SOL_DEPLOYMENT"):
         call_model(client, "gpt-6.2-sol", MESSAGES)
 
@@ -358,3 +359,116 @@ def test_effort_none_never_sent_where_live_rejected(model):
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["reasoning_effort"] == "low"
     assert "temperature" not in kwargs
+
+
+# -- Review follow-ups -------------------------------------------------------------
+
+def _fc_item(call_id="call_1"):
+    return SimpleNamespace(type="function_call", id="fc_1", call_id=call_id,
+                           name="get_weather", arguments='{"location": "Seattle"}',
+                           status="completed")
+
+
+def test_two_turn_tool_loop_on_responses_path_replays_reasoning():
+    client = MagicMock()
+    reasoning = SimpleNamespace(type="reasoning", id="rs_1", summary=[],
+                                encrypted_content="ENC")
+    first = _responses_output()
+    first.output = [reasoning, _fc_item()]
+    client.responses.create.side_effect = [first, _responses_output(text="70 F in Seattle")]
+
+    msgs = list(MESSAGES)
+    resp = call_model(client, "gpt-6.2-sol", msgs, tools=[WEATHER_TOOL], store=False)
+    msgs.append(resp.choices[0].message)
+    for tc in resp.choices[0].message.tool_calls:
+        msgs.append({"role": "tool", "tool_call_id": tc.id, "content": '{"temp": "70 F"}'})
+    final = call_model(client, "gpt-6.2-sol", msgs, tools=[WEATHER_TOOL], store=False)
+
+    assert final.choices[0].message.content == "70 F in Seattle"
+    second_input = client.responses.create.call_args_list[1].kwargs["input"]
+    assert second_input[2] == {"type": "reasoning", "id": "rs_1", "summary": [],
+                               "encrypted_content": "ENC"}
+    assert second_input[3]["type"] == "function_call" and second_input[3]["call_id"] == "call_1"
+    assert second_input[4] == {"type": "function_call_output", "call_id": "call_1",
+                               "output": '{"temp": "70 F"}'}
+    assert client.responses.create.call_args_list[1].kwargs["store"] is False
+
+
+def test_normalized_message_on_chat_path_becomes_dict():
+    client = MagicMock()
+    msg = clients.Message(content=None, tool_calls=[clients.ToolCall(
+        id="call_1", function=clients.FunctionCall("get_weather", "{}"))],
+        output_items=[_fc_item()])
+    call_model(client, "gpt-4.1", [*MESSAGES, msg,
+               {"role": "tool", "tool_call_id": "call_1", "content": "{}"}], tools=[WEATHER_TOOL])
+    sent = client.chat.completions.create.call_args.kwargs["messages"]
+    assert sent[2] == {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{}"}}]}
+
+
+def test_sdk_message_object_is_accepted():
+    from openai.types.chat import ChatCompletionMessage
+
+    client = MagicMock()
+    sdk_msg = ChatCompletionMessage(role="assistant", content="Hi")
+    call_model(client, "gpt-4.1", [*MESSAGES, sdk_msg])
+    assert client.chat.completions.create.call_args.kwargs["messages"][2] == {
+        "role": "assistant", "content": "Hi"}
+
+
+def test_unknown_model_never_gets_reasoning_effort():
+    client = MagicMock()
+    call_model(client, "judge-prod", MESSAGES, reasoning_effort="none")
+    assert "reasoning_effort" not in client.chat.completions.create.call_args.kwargs
+
+
+@pytest.mark.parametrize("model", ["gpt-4.1", "gpt-4o"])
+def test_non_reasoning_model_never_gets_reasoning_effort(model):
+    client = MagicMock()
+    call_model(client, model, MESSAGES, reasoning_effort="none")
+    assert "reasoning_effort" not in client.chat.completions.create.call_args.kwargs
+
+
+def test_reasoning_floor_opt_out_and_effective_cap():
+    client = MagicMock()
+    call_model(client, "gpt-6-luna", MESSAGES, max_tokens=300, min_reasoning_tokens=0)
+    assert client.chat.completions.create.call_args.kwargs["max_completion_tokens"] == 300
+    assert clients.effective_max_tokens("gpt-6.2-sol", 300) == REASONING_MIN_OUTPUT_TOKENS
+    assert clients.effective_max_tokens("gpt-6-luna", 300, "none") == 300
+    assert clients.effective_max_tokens("gpt-4.1", 300) == 300
+
+
+def test_stream_on_responses_path_raises():
+    with pytest.raises(NotImplementedError):
+        call_model(MagicMock(), "gpt-6.2-sol", MESSAGES, tools=[WEATHER_TOOL], stream=True)
+
+
+def test_dropping_stop_warns(caplog):
+    client = MagicMock()
+    client.responses.create.return_value = _responses_output(text="ok")
+    with caplog.at_level("WARNING", logger="src.clients"):
+        call_model(client, "gpt-6.1-sol", MESSAGES, tools=[WEATHER_TOOL], stop=["\n"])
+    assert "stop" not in client.responses.create.call_args.kwargs
+    assert "Dropped 'stop'" in caplog.text
+
+
+def test_usage_keeps_cached_tokens():
+    resp = _responses_output(text="ok")
+    resp.usage.input_tokens_details = SimpleNamespace(cached_tokens=7)
+    client = MagicMock()
+    client.responses.create.return_value = resp
+    assert call_model(client, "gpt-6.2-sol", MESSAGES, api="responses").usage.cached_tokens == 7
+
+
+def test_errors_without_status_code_are_not_rewritten():
+    client = MagicMock()
+    client.chat.completions.create.side_effect = ValueError("value 404 in payload")
+    with pytest.raises(ValueError):
+        call_model(client, "gpt-4.1", MESSAGES)
+
+
+def test_generic_404_is_not_called_deployment_not_found():
+    client = MagicMock()
+    client.chat.completions.create.side_effect = _HttpError("Error code: 404", {"error": {}})
+    with pytest.raises(RuntimeError, match=r"^Not found \(404\)"):
+        call_model(client, "gpt-4.1", MESSAGES)

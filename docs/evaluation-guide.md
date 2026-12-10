@@ -37,14 +37,14 @@ Beyond the three core approaches, Microsoft Foundry added several evaluation cap
 
 ### 1. Built-in LLM-as-Judge
 
-The `MigrationEvaluator` class runs the same prompts through both models and uses an LLM to judge the outputs. No extra Azure resources needed beyond your OpenAI deployments. The judge is the deployment in `EVAL_MODEL_DEPLOYMENT` (default `gpt-6-luna`).
+The `MigrationEvaluator` class runs the same prompts through both models and uses an LLM to judge the outputs. No extra Azure resources needed beyond your OpenAI deployments. The judge is the model in `EVAL_MODEL` (default `gpt-6-luna`), called through `EVAL_MODEL_DEPLOYMENT` when the deployment name differs.
 
 ```python
 from src.evaluate.scenarios import create_rag_evaluator
 
 evaluator = create_rag_evaluator(
     source_model="gpt-4o",
-    target_model="gpt-5.1",
+    target_model="gpt-6-sol",
 )
 report = evaluator.run()
 report.print_report()
@@ -64,7 +64,7 @@ The `azure-ai-evaluation` SDK provides pre-built evaluators for quality metrics.
 from src.evaluate.local_eval import run_local_evaluation, get_model_config
 
 # get_model_config() reads from env vars (AZURE_OPENAI_ENDPOINT, etc.)
-# Omit deployment to use EVAL_MODEL_DEPLOYMENT (default: gpt-6-luna)
+# Omit deployment to use EVAL_MODEL_DEPLOYMENT, then EVAL_MODEL (default: gpt-6-luna)
 model_config = get_model_config(deployment="gpt-6-luna")  # judge model
 
 results = run_local_evaluation(
@@ -106,7 +106,7 @@ results = foundry.evaluate_comparison(
 
 The judge is the model that scores responses. It's a separate deployment from the models you compare, and it should stay **fixed** across all runs you want to compare. Changing the judge changes the scores.
 
-**This repo's default judge is `gpt-6-luna`**, read from `EVAL_MODEL_DEPLOYMENT`. Override it per call (`judge_model=` / `deployment=`) or in `.env`.
+**This repo's default judge is `gpt-6-luna`**, read from `EVAL_MODEL` (judge model id, used to pick the right parameters) and `EVAL_MODEL_DEPLOYMENT` (deployment name, defaults to `EVAL_MODEL`). Override it per call (`MigrationEvaluator(judge_model=..., judge_deployment=...)`, `get_model_config(deployment=...)`) or in `.env`.
 
 Official pages put constraints on which judge you can use, and they differ by feature:
 
@@ -139,7 +139,7 @@ from src.evaluate.scenarios import create_rag_evaluator
 
 evaluator = create_rag_evaluator(
     source_model="gpt-4o",
-    target_model="gpt-5.1",
+    target_model="gpt-6-sol",
 )
 report = evaluator.run()
 ```
@@ -246,17 +246,27 @@ citation_judge = create_judge_evaluator(
     # Optional: provide examples of good/bad responses
 )
 
-# Use with MigrationEvaluator
+# Collect both models' responses once, then score them with the custom judge
 from src.evaluate.core import MigrationEvaluator
+from src.evaluate.custom import evaluate_custom
 
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-5.1",
+    target_model="gpt-6-sol",          # the judge (default gpt-6-luna) must differ from both models
     test_cases="data/golden_rag.jsonl",
-    metrics=["relevance", "coherence"],  # built-in metrics
-    custom_evaluators=[citation_judge],   # your custom metric
+    target_reasoning_effort="low",     # per-side effort; source_reasoning_effort works the same way
 )
-report = evaluator.run()
+source_items, target_items = evaluator.collect()
+
+for src_item, tgt_item in zip(source_items, target_items):
+    src = evaluate_custom(src_item["response"], [citation_judge],
+                          query=src_item["query"], context=src_item["context"])
+    tgt = evaluate_custom(tgt_item["response"], [citation_judge],
+                          query=tgt_item["query"], context=tgt_item["context"])
+    print(src["citation_compliance"]["score"], "→", tgt["citation_compliance"]["score"])
+
+# Built-in metrics (coherence, fluency, relevance, groundedness) come from evaluator.run();
+# note that run() calls both models again.
 ```
 
 ### Approach 2: Prompty-Based Evaluator (10 minutes)
@@ -370,22 +380,26 @@ Replace the built-in test cases with your production data for a realistic evalua
 ```python
 from src.evaluate.core import MigrationEvaluator
 
-# Define your test cases
+from src.evaluate.core import TestCase
+
+# Define your test cases (or pass a JSONL path; only "prompt" is required)
 my_test_cases = [
-    {
-        "input": "What is our refund policy for premium subscribers?",
-        "context": "Premium subscribers can request a full refund within 30 days...",
-        "expected_output": "Premium subscribers are eligible for a full refund within 30 days of purchase."
-    },
+    TestCase(
+        prompt="What is our refund policy for premium subscribers?",
+        system_prompt="You are a customer support assistant. Answer based on the provided context only.",
+        context="Premium subscribers can request a full refund within 30 days...",
+        expected_output="Premium subscribers are eligible for a full refund within 30 days of purchase.",
+    ),
     # ... more cases from your production logs
 ]
 
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-5.1",
+    target_model="gpt-6-sol",
     test_cases=my_test_cases,
     metrics=["groundedness", "relevance", "coherence"],
-    system_prompt="You are a customer support assistant. Answer based on the provided context only."
+    target_reasoning_effort="low",
+    target_verbosity="low",            # per-side verbosity (GPT-5+)
 )
 
 report = evaluator.run()

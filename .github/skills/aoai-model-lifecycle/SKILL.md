@@ -50,7 +50,9 @@ Help teams know what retires when, keep an inventory, pick update policies, get 
 | `gpt-4.1-mini` | 2025-04-14 | Deprecated | 2027-04-14 ³ | — (none listed) |
 | `gpt-4.1-nano` | 2025-04-14 | Deprecated | 2027-04-14 | — (none listed) |
 
-- gpt-4o 2024-05-13: auto-upgrade to gpt-5.1 on Global Standard and Data Zone Standard; "Provisioned deployments aren't automatically upgraded"; Regional Standard already retired 2026-03-31.
+- gpt-4o 2024-05-13: auto-upgrade to gpt-5.1 on Global Standard and Data Zone Standard; "Provisioned deployments aren't automatically upgraded"; "the shared retirement date doesn't imply automatic upgrades for Global Batch offers"; Regional Standard already retired 2026-03-31.
+- gpt-4o 2024-08-06 / 2024-11-20: gpt-5.1 is the replacement "and, where supported, the target for automatic upgrades"; per-deployment-type auto-upgrade isn't listed.
+- ⚠️ **gpt-5.1 runway trap:** gpt-5.1 retires **2027-07-13**, so the 2027-01-14 auto-upgrade forces a second migration about 6 months later (about 3 months for versions moved at 2027-04-14; the Regional Standard suggestion in footnote ⁴ is gpt-5.1 too). In plans and inventories, flag gpt-5.1 targets and prefer a longer runway (for example gpt-6-luna / gpt-6-sol, 2028-03-11).
 - ³ Footnote 3: 2027-04-14 "applies to all active customer-facing base-model inference offers" of those versions; gpt-4.1 and gpt-4.1-nano carry no footnote.
 - Earlier docs said **2026-10-14** for GPT-4.1; the schedule now says 2027-04-14. No official page explains the change.
 - `o1-mini` (2024-09-12) is still listed as available on the models page but is in neither the schedule nor the retired list: lifecycle **not documented**.
@@ -122,7 +124,7 @@ gpt-5.1-chat conflict: the retired list shows it retired, the reasoning page sti
 
 > **⚠️ Important — retirement not confirmed:** the dates have passed, so don't target these models. Whether the retirement took effect is **not documented**: the schedule still says "Deprecated", the retired list (last updated 2026-07-28) doesn't include them, the reasoning and models pages still list them, and the model router models page says o4-mini "Retires November 19, 2026, and leaves the pool then".
 
-⁴ gpt-5.6 "isn't offered for Batch or Regional Standard deployments"; gpt-5.6-sol has limited Global Provisioned coverage. Suggested starting points ("aren't tested equivalents"): Global/US DZ Batch → `gpt-5.4` / `gpt-5.4-mini`; EU DZ Batch → `gpt-4.1` / `gpt-4.1-mini` (retire 2027-04-14); Regional Standard → `gpt-5.1`; Provisioned → check regional availability.
+⁴ gpt-5.6 "isn't offered for Batch or Regional Standard deployments"; gpt-5.6-sol has limited Global Provisioned coverage. Suggested starting points ("aren't tested equivalents"): Global/US DZ Batch → `gpt-5.4` / `gpt-5.4-mini`; EU DZ Batch → `gpt-4.1` / `gpt-4.1-mini` (retire 2027-04-14); Regional Standard → `gpt-5.1` (retires 2027-07-13: short runway); Provisioned → check regional availability.
 
 ### Embeddings, realtime and audio
 
@@ -160,10 +162,12 @@ The router date retires the **version**: "Model router itself isn't retiring"; n
 
 | Base model | Training retirement | Deployment retirement |
 |---|---|---|
-| `gpt-4.1`, `gpt-4.1-mini` | not stated here | 2027-10-14 |
-| `gpt-4.1-nano` (2025-04-14) | No earlier than 2027-04-14 | 2028-04-13 |
-| `gpt-4o`, `gpt-4o-mini` | not stated here | 2027-10-01 |
+| `gpt-4.1`, `gpt-4.1-mini` (2025-04-14) | No earlier than 2027-04-14¹ | 2027-10-14 |
+| `gpt-4.1-nano` (2025-04-14) | No earlier than 2027-04-14¹ | 2028-04-13 |
+| `gpt-4o` (2024-08-06), `gpt-4o-mini` (2024-07-18) | No earlier than 2027-04-01¹ | 2027-10-01 |
 | `o4-mini` (2025-04-16) | **Conflict:** schedule 2027-05-19, policy 2027-04-16 | **Conflict:** schedule 2027-11-19, policy 2027-10-16 |
+
+¹ The schedule's dates are "for existing customers only. Otherwise, training retirement occurs at base model retirement." The o4-mini row in the schedule carries the same footnote.
 
 Plan for the earlier o4-mini dates until the pages agree. Re-fine-tuning on a new base needs data prep, training and evaluation time.
 
@@ -216,7 +220,7 @@ resources
 
 ## Model Router as a Lifecycle Option
 
-A `model-router` deployment (2025-11-18, GA) or **Auto** (`model="auto"`, preview, no deployment) reduces pinning: new models join the pool under the same version, retired ones leave (o4-mini on 2026-11-19; gpt-5-chat, gpt-5.2-chat, gpt-5.3-chat earlier).
+A `model-router` deployment (2025-11-18, GA) or **Auto** (`model="auto"`, preview, no deployment) reduces pinning: new models join the pool under the same version, retired ones leave (the model router models page says o4-mini "Retires November 19, 2026, and leaves the pool then"; gpt-5-chat, gpt-5.2-chat and gpt-5.3-chat were removed earlier).
 
 - Trade-off: the answering model can change **without any change on your side**. Keep a recurring evaluation of the router vs a fixed baseline (`aoai-migration-evaluation`) and log `response.model`.
 - Track the router **version** retirement (2027-05-20) like any deployment.

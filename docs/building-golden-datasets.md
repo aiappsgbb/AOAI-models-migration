@@ -203,7 +203,7 @@ clean_cases = redact_test_cases(cases, language="en")
 
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-5.1",
+    target_model="gpt-6-sol",
     test_cases=clean_cases,
     metrics=["coherence", "relevance", "groundedness"],
 )
@@ -594,9 +594,11 @@ evaluation/
 
 # Day 3: Run evaluation
 python -c "
+from src.evaluate.core import load_test_cases
 from src.evaluate.scenarios import create_rag_evaluator
-evaluator = create_rag_evaluator(source_model='gpt-4o', target_model='gpt-5.1')
-report = evaluator.run(dataset='golden_dataset.jsonl')
+evaluator = create_rag_evaluator(source_model='gpt-4o', target_model='gpt-6-sol',
+                                 test_cases=load_test_cases('golden_dataset.jsonl'))
+report = evaluator.run()
 report.print_report()
 "
 ```
@@ -652,7 +654,7 @@ report.print_report()
 
 Once you have captured production data (via APIM logs, application logging, or agent traces), you need to format it into one of the **five task types** recognized by the evaluation tool's import feature. The tool accepts both **JSON** and **CSV** files; CSV files are automatically converted to JSON on import.
 
-> **📄 For exact field schemas, sample records, and CSV escaping rules, see the [Import Samples](/import-samples) page** in the evaluation tool. The examples below show how to map your raw captured data into each task-specific format.
+> **📄 For exact field schemas, sample records, and CSV escaping rules, see the Import Samples page** of the [evaluation web UI](../model_migration_eval/) (`/import-samples` once the app runs; template: [`import_samples.html`](../model_migration_eval/src/web/templates/import_samples.html)). The examples below show how to map your raw captured data into each task-specific format.
 
 ### Task Types and Required Fields
 
@@ -774,7 +776,7 @@ When creating CSV files for import, keep these rules in mind:
 
 Once you have captured production data (via APIM logs, application logging, or agent traces), you need to format it into one of the **five task types** recognized by the evaluation tool's import feature. The tool accepts both **JSON** and **CSV** files; CSV files are automatically converted to JSON on import.
 
-> **📄 For exact field schemas, sample records, and CSV escaping rules, see the [Import Samples](/import-samples) page** in the evaluation tool. The examples below show how to map your raw captured data into each task-specific format.
+> **📄 For exact field schemas, sample records, and CSV escaping rules, see the Import Samples page** of the [evaluation web UI](../model_migration_eval/) (`/import-samples` once the app runs; template: [`import_samples.html`](../model_migration_eval/src/web/templates/import_samples.html)). The examples below show how to map your raw captured data into each task-specific format.
 
 ### Task Types and Required Fields
 
@@ -898,4 +900,4 @@ When creating CSV files for import, keep these rules in mind:
 - **[Cloud Eval Tracking](cloud-eval-tracking-across-models.md)** — track metrics across model generations in Foundry
 - **[Rubric Evaluation](rubric-evaluation.md)** — score your golden dataset against your own business rules
 - **[Lifecycle Best Practices](llm-upgrade-lifecycle-best-practices.md)** — integrate golden dataset maintenance into your upgrade lifecycle
-- **[📄 Import Samples](/import-samples)** — exact JSON and CSV schemas for each task type, with copy-paste examples
+- **[📄 Import Samples](../model_migration_eval/src/web/templates/import_samples.html)** (served at `/import-samples` by the [evaluation web UI](../model_migration_eval/)) — exact JSON and CSV schemas for each task type, with copy-paste examples

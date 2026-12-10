@@ -41,7 +41,8 @@ Full matrix and decision tree: [`docs/migration-paths.md`](../../../docs/migrati
 
 | Current model | Official replacement | Notes |
 |---|---|---|
-| `gpt-4o` (all versions) | `gpt-5.1` | Auto-upgrade on Global Standard / Data Zone Standard only; Provisioned isn't auto-upgraded |
+| `gpt-4o` 2024-05-13 | `gpt-5.1` | Global Standard / Data Zone Standard auto-upgrade on 2027-01-14; Provisioned isn't auto-upgraded; the shared date "doesn't imply automatic upgrades for Global Batch". ⚠️ Runway trap below |
+| `gpt-4o` 2024-08-06, 2024-11-20 | `gpt-5.1` | Retire 2027-04-14. Auto-upgrade only "where supported" (not listed per deployment type); Provisioned isn't auto-upgraded. ⚠️ Runway trap below |
 | `gpt-4o-mini`, `gpt-4.1` family | none listed | Retire 2027-04-14; choose by evaluation |
 | `o1`, `o1-pro`, `o3`, `o3-pro`, `o3-deep-research` | `gpt-5.6-sol` ⁴ | Retirement date 2026-11-19 has passed |
 | `o3-mini`, `o4-mini` | `gpt-5.6-terra` ⁴ | Retirement date 2026-11-19 has passed |
@@ -50,9 +51,11 @@ Full matrix and decision tree: [`docs/migration-paths.md`](../../../docs/migrati
 
 ⁴ gpt-5.6 isn't offered for Batch or Regional Standard; suggested (untested) starting points: Global/US DZ Batch → `gpt-5.4`/`gpt-5.4-mini`, EU DZ Batch → `gpt-4.1`/`gpt-4.1-mini`, Regional Standard → `gpt-5.1`, Provisioned → check availability.
 
+> **⚠️ gpt-5.1 runway trap:** gpt-5.1 retires **2027-07-13**. gpt-4o 2024-05-13 auto-upgrades to it on 2027-01-14, so a second migration follows about 6 months later (about 3 months for 2024-08-06 / 2024-11-20 moved at 2027-04-14; same end date for the Regional Standard suggestion). Recommend a longer-runway target (for example `gpt-6-luna` or `gpt-6-sol`, 2028-03-11); use gpt-5.1 only as a planned bridge.
+
 Quick guidance (each one ends in an evaluation, see `aoai-migration-evaluation`):
 
-- **GPT-4.x, minimal behavior change:** `gpt-5.1` (defaults to `none`) or `gpt-6-luna` with `reasoning_effort: "none"` (OpenAI: "Most GPT-4.x use cases are expected to migrate with this setting").
+- **GPT-4.x, minimal behavior change:** `gpt-6-luna` with `reasoning_effort: "none"` (OpenAI: "Most GPT-4.x use cases are expected to migrate with this setting"); `gpt-5.1` (defaults to `none`) only as a bridge (retires 2027-07-13). For **Provisioned**, check Luna first: the GPT-6 announcement lists Provisioned for Astra and Sol only, while the PTU sizing page lists gpt-6-luna (sources disagree).
 - **Tools on Chat Completions, no API migration yet:** `gpt-5.6-*` (effort omitted or `none`), or `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-terra` with `none`.
 - **Longest documented runway:** `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` (2028-03-11). `gpt-6.1-terra` retires earlier (2027-10-26). `gpt-6.2-*` retirement isn't in the schedule yet.
 - **Mixed workload, don't want to pin:** model router (section 7).
@@ -155,6 +158,14 @@ print(resp.choices[0].message.content)
 - Context: GPT-5.5+ 1,050,000 tokens (922,000 input, 128,000 output). Reserve ≥ 25,000 tokens for reasoning + output and check `status: incomplete`.
 - Roles: `developer` works like `system`; never send both in one request.
 
+### Prompts, caching and capacity after a switch
+
+- Prompts: revisit "be concise" (GPT-6.2 is more concise by default); control length with `verbosity` instead of length instructions; drop step-by-step scaffolding for reasoning models ("they don't need you to prescribe every intermediate step"; give goal, constraints, output contract); put stable instructions first in one `developer` message for caching.
+- Cache: treat it as cold on the new model/deployment; re-baseline cost and latency after warm-up and record `cached_tokens` (plus `cache_write_tokens` on GPT-5.6+ Standard, where cache writes can be charged). Cross-model cache reuse isn't documented.
+- PTU: no auto-upgrade; ensure target quota first. "Reasoning tokens are billed as output tokens": size from the candidate's measured `output_tokens`. GPT-6 and newer use normalized-token PTU sizing (cached input and cache writes count). Multi-turn: `all_turns` default raises billed tokens.
+- Batch: gpt-5.6 isn't offered for Batch; GPT-6.x Batch availability on Azure is **not documented** (the Batch tables list models up to gpt-5.4 / gpt-5.4-mini).
+- Detail and sources: [`docs/migration-paths.md`](../../../docs/migration-paths.md#prompt-migration-checklist).
+
 > **📝 Note — sampling parameters on GPT-6 conflict:** the GPT-6 feature table marks `temperature`/`top_p`/`logprobs` supported; the same page's "Unsupported parameters" section says only GPT-6 Astra supports them; OpenAI's GPT-6.2 guide says omit them. This repo omits them on every reasoning model.
 
 ## 5. ⚠️ Breaking: Tools on Chat Completions
@@ -197,6 +208,9 @@ print(final.output_text)
 ```
 
 - Pass reasoning items back with `previous_response_id`, or replay all output items; with `store=false`, `encrypted_content` is returned by default.
+- `store` defaults to `True` (v1 REST reference): "By default, response data is retained for 30 days" and can be deleted by ID; `store=false` "isn't a blanket guarantee of zero retention" ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
+- Switching models mid-conversation (canary, rollback): starting with GPT-6.2, reasoning items are dropped after "certain model changes (including downgrades)" (OpenAI GPT-6.2 guide); Learn only says compatible reasoning items are reused. Cross-model reuse of `previous_response_id` / encrypted reasoning isn't documented: test it, or pin a conversation to one model.
+- Behind a gateway (APIM): tool calls go to `/responses`; if the gateway exposes only chat/completions, GPT-6.x tool calls fail with 404. Expose `/openai/v1/responses` and set `AZURE_OPENAI_BASE_URL`.
 - GPT-6.2 appends top-level `instructions` after `input`: put stable instructions in a `developer` message at the start of `input`.
 - Hosted-agent optimization (Agent Optimizer) requires the Responses protocol.
 
@@ -214,7 +228,7 @@ resp = call_model(client, "auto", messages, routing_config={"mode": "cost"})
 - Per-request `routing_config` (preview) needs the header `Foundry-Features: ModelRouterControls=V1Preview`, otherwise it's ignored.
 - The router drops unsupported optional parameters (for example `temperature` on a reasoning model) unless `routing_config.require_parameters` is set.
 - Limits: smallest context window in the pool/subset; routing on text only, no audio; not in Azure Government. Log `response.model` on every call.
-- Responses API with the router: Learn says "natively", the Ignite 2026 post says preview → status unconfirmed.
+- Responses API with the router: Learn lists Responses as supported for model router; the Ignite 2026 devblog calls it preview — test before relying on it.
 - Pin a model instead when you need reproducible behavior, GPT-6.2, audio, data-zone processing with Auto, or parameters the router may drop.
 
 ## Steps for an Upgrade
