@@ -383,7 +383,7 @@ if __name__ == "__main__":
 
     # -- Config B: candidate (migration target) --
     config_b = PipelineConfig(
-        generator_model="gpt-4.1",
+        generator_model="gpt-6.2-sol",
         embedding_model="text-embedding-3-large",
         temperature=0.0,
         top_k=3,

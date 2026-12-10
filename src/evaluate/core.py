@@ -14,6 +14,13 @@ from typing import Any, Optional
 from openai import AzureOpenAI, OpenAI
 
 from src.clients import create_client, call_model
+from src.config import DEFAULT_EVAL_MODEL
+
+# Judge defaults: gpt-6-luna with reasoning_effort "none" (OpenAI's GPT-4.x →
+# GPT-6 Luna guide recommends starting at none). The token budget leaves room
+# for reasoning if the judge model maps "none" to a higher effort.
+JUDGE_REASONING_EFFORT = "none"
+JUDGE_MAX_TOKENS = 2048
 
 
 def _out(text):
@@ -246,6 +253,7 @@ def _judge_response(
     response: str,
     query: str = "",
     context: str = "",
+    deployment: str | None = None,
 ) -> dict[str, Any]:
     """Use LLM-as-Judge to score a response on a given metric."""
     prompt_template = JUDGE_PROMPTS.get(metric)
@@ -259,14 +267,19 @@ def _judge_response(
     )
 
     try:
-        result = judge_client.chat.completions.create(
-            model=judge_model,
-            messages=[
+        # call_model drops temperature on reasoning judges and maps
+        # reasoning_effort to a value the judge model accepts.
+        result = call_model(
+            judge_client,
+            judge_model,
+            [
                 {"role": "system", "content": "You are an impartial evaluation judge. Return only valid JSON."},
                 {"role": "user", "content": prompt},
             ],
+            deployment=deployment,
+            reasoning_effort=JUDGE_REASONING_EFFORT,
             temperature=0.0,
-            max_completion_tokens=150,
+            max_tokens=JUDGE_MAX_TOKENS,
         )
         content = result.choices[0].message.content.strip()
         # Parse JSON from response
@@ -297,7 +310,7 @@ class MigrationEvaluator:
     Usage:
         evaluator = MigrationEvaluator(
             source_model="gpt-4o",
-            target_model="gpt-4.1",
+            target_model="gpt-6.2-sol",
             test_cases=[TestCase(prompt="Hello"), ...],
             metrics=["coherence", "fluency", "relevance"],
         )
@@ -322,7 +335,7 @@ class MigrationEvaluator:
         self.source_model = source_model
         self.target_model = target_model
         self.metrics = metrics or ["coherence", "fluency", "relevance"]
-        self.judge_model = judge_model or os.getenv("EVAL_MODEL_DEPLOYMENT", "gpt-4.1")
+        self.judge_model = judge_model or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL)
         self.regression_threshold = regression_threshold
         self.source_deployment = source_deployment
         self.target_deployment = target_deployment
@@ -377,11 +390,12 @@ class MigrationEvaluator:
         for metric in self.metrics:
             result = _judge_response(
                 self.judge_client,
-                self.judge_deployment or self.judge_model,
+                self.judge_model,
                 metric,
                 response=response,
                 query=test_case.prompt,
                 context=test_case.context or "",
+                deployment=self.judge_deployment,
             )
             scores[metric] = float(result.get("score", 0))
         return scores

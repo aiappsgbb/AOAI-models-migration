@@ -12,7 +12,7 @@ Metrics:
 """
 
 import json
-from typing import Any, Optional
+from typing import Optional
 
 from src.evaluate.core import (
     TestCase,
@@ -21,7 +21,7 @@ from src.evaluate.core import (
     EvalResult,
     _judge_response,
 )
-from src.config import is_v1, is_reasoning
+from src.clients import call_model
 from src.evaluate.core import _out
 from src.evaluate.prompts import load_prompty
 
@@ -356,20 +356,17 @@ class ToolCallingEvaluator(MigrationEvaluator):
             {"role": "user", "content": tc.prompt},
         ]
 
-        params: dict[str, Any] = {}
-        if is_v1(model_name):
-            params["max_completion_tokens"] = 1024
-        else:
-            params["max_tokens"] = 1024
-
-        if not is_reasoning(model_name):
-            params["temperature"] = 0.0
-
-        response = client.chat.completions.create(
-            model=deployment or model_name,
-            messages=messages,
+        # call_model adapts max_tokens/temperature per model and routes tool
+        # calls to the Responses API when Chat Completions can't serve them
+        # (e.g. gpt-6.2-sol); the result keeps the choices[0].message shape.
+        response = call_model(
+            client,
+            model_name,
+            messages,
+            deployment=deployment,
             tools=tc.tools,
-            **params,
+            max_tokens=1024,
+            temperature=0.0,
         )
 
         choice = response.choices[0]
@@ -467,17 +464,19 @@ class ToolCallingEvaluator(MigrationEvaluator):
 
             source_relevance = _judge_response(
                 self.judge_client,
-                self.judge_deployment or self.judge_model,
+                self.judge_model,
                 "relevance",
                 response=source_text,
                 query=tc.prompt,
+                deployment=self.judge_deployment,
             )
             target_relevance = _judge_response(
                 self.judge_client,
-                self.judge_deployment or self.judge_model,
+                self.judge_model,
                 "relevance",
                 response=target_text,
                 query=tc.prompt,
+                deployment=self.judge_deployment,
             )
             source_scores["relevance"] = float(source_relevance.get("score", 0))
             target_scores["relevance"] = float(target_relevance.get("score", 0))
@@ -516,7 +515,7 @@ class ToolCallingEvaluator(MigrationEvaluator):
 
 def create_tool_calling_evaluator(
     source_model: str = "gpt-4o",
-    target_model: str = "gpt-4.1",
+    target_model: str = "gpt-6.2-sol",
     test_cases: list[TestCase] | None = None,
     **kwargs,
 ) -> ToolCallingEvaluator:
@@ -532,7 +531,7 @@ def create_tool_calling_evaluator(
         Configured ToolCallingEvaluator ready to run.
 
     Example:
-        evaluator = create_tool_calling_evaluator("gpt-4o", "gpt-4.1")
+        evaluator = create_tool_calling_evaluator("gpt-4o", "gpt-6.2-sol")
         report = evaluator.run()
         report.print_report()
     """

@@ -108,7 +108,7 @@ TRANSLATION_TEST_CASES = [
 
 def create_translation_evaluator(
     source_model: str = "gpt-4o",
-    target_model: str = "gpt-4.1",
+    target_model: str = "gpt-6.2-sol",
     test_cases: list[TestCase] | None = None,
     **kwargs,
 ) -> MigrationEvaluator:
@@ -124,7 +124,7 @@ def create_translation_evaluator(
         Configured MigrationEvaluator ready to run.
 
     Example:
-        evaluator = create_translation_evaluator("gpt-4o", "gpt-4.1")
+        evaluator = create_translation_evaluator("gpt-4o", "gpt-6.2-sol")
         report = evaluator.run()
         report.print_report()
     """

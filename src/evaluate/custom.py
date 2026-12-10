@@ -12,6 +12,8 @@ import json
 import re
 from typing import Any, Callable
 
+from src.config import DEFAULT_EVAL_MODEL
+
 
 # ---------------------------------------------------------------------------
 # Pattern 1: LLM-as-Judge with custom criteria
@@ -34,7 +36,7 @@ def create_judge_evaluator(
         name: Metric name (e.g., "citation_compliance", "brand_tone").
         criteria: Plain-text description of scoring criteria.
             Include a 1-5 rubric for best results.
-        model: Judge model name (default: EVAL_MODEL_DEPLOYMENT env var or "gpt-4.1").
+        model: Judge model name (default: EVAL_MODEL_DEPLOYMENT env var or "gpt-6-luna").
         endpoint: Azure OpenAI endpoint (default: from env).
         api_key: API key (default: from env or Entra ID).
 
@@ -72,7 +74,7 @@ Return ONLY a JSON object with exactly these fields:
         "type": "llm_judge",
         "prompt": judge_prompt,
         "criteria": criteria,
-        "model": model or os.getenv("EVAL_MODEL_DEPLOYMENT", "gpt-4.1"),
+        "model": model or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL),
     }
 
 
@@ -206,9 +208,11 @@ def evaluate_custom(
             results[name] = result
 
         elif ev_type in ("llm_judge", "prompty"):
+            from src.clients import call_model, create_client
+
+            judge_model = ev.get("model") or os.getenv("EVAL_MODEL_DEPLOYMENT", DEFAULT_EVAL_MODEL)
             if judge_client is None:
-                from src.clients import create_client
-                judge_client = create_client(ev.get("model", "gpt-4.1"))
+                judge_client = create_client(judge_model)
 
             prompt = ev["prompt"]
             # Simple template substitution
@@ -225,11 +229,14 @@ def evaluate_custom(
             )
 
             try:
-                resp = judge_client.chat.completions.create(
-                    model=ev.get("model", "gpt-4.1"),
-                    messages=[{"role": "user", "content": prompt}],
+                # call_model drops temperature on reasoning judges (gpt-6-luna).
+                resp = call_model(
+                    judge_client,
+                    judge_model,
+                    [{"role": "user", "content": prompt}],
+                    reasoning_effort="none",
                     temperature=0.0,
-                    max_tokens=256,
+                    max_tokens=2048,
                 )
                 raw = resp.choices[0].message.content.strip()
                 parsed = json.loads(raw)

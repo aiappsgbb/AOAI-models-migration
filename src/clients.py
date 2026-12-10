@@ -1,134 +1,545 @@
 """
-Client factory and model calling for Azure OpenAI.
+Client factory and model calling for Azure OpenAI / Foundry models.
 
-Handles the difference between classic (AzureOpenAI) and v1 (OpenAI) clients.
-Authentication: Entra ID (DefaultAzureCredential) by default, API key as fallback.
+- v1 models (gpt-4.1+, gpt-5.x, gpt-6.x, o-series, model router): ``OpenAI``
+  client with ``base_url=<endpoint>/openai/v1/``; no api-version needed.
+- Legacy models kept on the classic surface (gpt-4o, gpt-4o-mini, embeddings):
+  ``AzureOpenAI`` with an api-version.
+- Authentication: Entra ID (DefaultAzureCredential) by default, API key only
+  when passed explicitly.
+
+``call_model()`` adapts parameters per model (see ``src.config.ModelInfo``) and
+switches to the Responses API automatically when Chat Completions can't serve
+the request (``needs_responses_api``). Both paths return an object exposing
+``choices[0].message.content`` / ``.tool_calls`` and ``finish_reason``.
 """
 
+import json
+import logging
 import os
-from typing import Any, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal
 
 from openai import AzureOpenAI, OpenAI
 
-from src.config import is_v1, is_reasoning, uses_developer_role, MAX_COMPLETION_TOKEN_MODELS
+from src.config import (
+    DEPLOYMENT_ENV_VARS,
+    SAMPLING_PARAMS,
+    ModelInfo,
+    get_model_info,
+    needs_responses_api,
+)
+
+logger = logging.getLogger(__name__)
+
+# F62 CONFLICT (fonti.md): current v1 samples (api-version-lifecycle, supported
+# languages, reasoning how-to SDK samples, model router quickstart) use
+# https://ai.azure.com/.default; the classic migration sample and the REST
+# prerequisite still use https://cognitiveservices.azure.com/.default.
+# We follow the majority for the v1 OpenAI client and keep the classic scope for
+# the legacy AzureOpenAI client. Override both with AZURE_OPENAI_TOKEN_SCOPE.
+V1_TOKEN_SCOPE = "https://ai.azure.com/.default"
+CLASSIC_TOKEN_SCOPE = "https://cognitiveservices.azure.com/.default"
+
+ROUTER_CONTROLS_HEADER = {"Foundry-Features": "ModelRouterControls=V1Preview"}
+
+ApiChoice = Literal["auto", "chat", "responses"]
+
+# Learn (reasoning how-to): reserve at least 25,000 tokens for reasoning and
+# output. Smaller caps on reasoning models are raised to this floor unless the
+# effective reasoning_effort is "none".
+REASONING_MIN_OUTPUT_TOKENS = 25_000
+
+_warned: set[tuple[str, str]] = set()
 
 
-def _get_token_provider():
-    """Create an Entra ID token provider for Azure Cognitive Services."""
+def _warn_once(key: tuple[str, str], msg: str, *args: Any) -> None:
+    if key not in _warned:
+        _warned.add(key)
+        logger.warning(msg, *args)
+
+
+def _get_token_provider(scope: str = CLASSIC_TOKEN_SCOPE) -> Callable[[], str]:
+    """Create an Entra ID bearer-token provider (refreshes automatically)."""
     from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
     return get_bearer_token_provider(
         DefaultAzureCredential(),
-        "https://cognitiveservices.azure.com/.default",
+        os.getenv("AZURE_OPENAI_TOKEN_SCOPE") or scope,
     )
 
 
-class _TokenRefreshingOpenAI(OpenAI):
-    """OpenAI client wrapper that refreshes Entra ID tokens automatically.
-
-    The base OpenAI client accepts a static api_key string. For Entra ID auth
-    with the v1 API, we need to refresh the token on each request since tokens
-    expire (typically after 1 hour).
-    """
-
-    def __init__(self, *, base_url: str, token_provider):
-        self._token_provider = token_provider
-        super().__init__(base_url=base_url, api_key=token_provider())
-
-    def _prepare_options(self, options):
-        # Refresh the token before each request
-        self.api_key = self._token_provider()
-        return super()._prepare_options(options)
+def v1_base_url(endpoint: str) -> str:
+    """Return the v1 base URL (``<endpoint>/openai/v1/``) for a resource endpoint."""
+    endpoint = endpoint.rstrip("/")
+    if endpoint.endswith("/openai/v1"):
+        return endpoint + "/"
+    return endpoint + "/openai/v1/"
 
 
 def create_client(
     model_name: str,
-    endpoint: Optional[str] = None,
-    api_key: Optional[str] = None,
+    endpoint: str | None = None,
+    api_key: str | None = None,
     api_version: str = "2024-12-01-preview",
 ) -> AzureOpenAI | OpenAI:
     """
     Create the appropriate client for a given model.
 
-    - Legacy models (gpt-4o, gpt-4o-mini): AzureOpenAI with api_version
-    - New models (gpt-4.1+, gpt-5+): OpenAI with /openai/v1/ endpoint
-    - Default auth: Entra ID. Only uses API key if explicitly passed.
+    - Legacy models (gpt-4o, gpt-4o-mini, embeddings): AzureOpenAI with api_version
+    - v1 models (gpt-4.1+, gpt-5.x, gpt-6.x, model-router, model='auto'):
+      OpenAI with base_url ``<endpoint>/openai/v1/``
+    - Default auth: Entra ID. Only uses an API key if explicitly passed.
+
+    For model router Auto, ``FOUNDRY_RESOURCE_ENDPOINT`` is used when
+    ``AZURE_OPENAI_ENDPOINT`` isn't set.
     """
+    info = get_model_info(model_name)
     endpoint = endpoint or os.getenv("AZURE_OPENAI_ENDPOINT")
+    if not endpoint and info.is_router:
+        endpoint = os.getenv("FOUNDRY_RESOURCE_ENDPOINT")
     if not endpoint:
         raise ValueError("endpoint is required (or set AZURE_OPENAI_ENDPOINT)")
 
     use_entra = api_key is None
 
-    if is_v1(model_name):
-        base_url = endpoint.rstrip("/") + "/openai/v1"
-        if use_entra:
-            # Return a wrapper that refreshes the token on each request
-            token_provider = _get_token_provider()
-            return _TokenRefreshingOpenAI(base_url=base_url, token_provider=token_provider)
-        return OpenAI(base_url=base_url, api_key=api_key)
-    else:
-        if use_entra:
-            return AzureOpenAI(
-                azure_endpoint=endpoint,
-                azure_ad_token_provider=_get_token_provider(),
-                api_version=api_version,
-            )
+    if info.uses_v1:
+        # OpenAI() accepts a callable api_key and refreshes Entra tokens itself.
+        credential: str | Callable[[], str] = (
+            _get_token_provider(V1_TOKEN_SCOPE) if use_entra else api_key
+        )
+        return OpenAI(base_url=v1_base_url(endpoint), api_key=credential)
+
+    if use_entra:
         return AzureOpenAI(
             azure_endpoint=endpoint,
-            api_key=api_key,
+            azure_ad_token_provider=_get_token_provider(CLASSIC_TOKEN_SCOPE),
             api_version=api_version,
         )
+    return AzureOpenAI(azure_endpoint=endpoint, api_key=api_key, api_version=api_version)
 
+
+# ---------------------------------------------------------------------------
+# Normalized result for the Responses path
+# ---------------------------------------------------------------------------
+
+@dataclass
+class FunctionCall:
+    name: str
+    arguments: str
+
+
+@dataclass
+class ToolCall:
+    id: str
+    function: FunctionCall
+    type: str = "function"
+
+
+@dataclass
+class Message:
+    content: str | None
+    tool_calls: list[ToolCall] | None = None
+    role: str = "assistant"
+
+
+@dataclass
+class Choice:
+    message: Message
+    finish_reason: str
+    index: int = 0
+
+
+@dataclass
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    reasoning_tokens: int = 0
+
+
+@dataclass
+class NormalizedResponse:
+    """Chat-Completions-shaped view of a Responses API result."""
+
+    choices: list[Choice]
+    output_text: str
+    id: str | None = None
+    model: str | None = None
+    status: str | None = None
+    usage: Usage = field(default_factory=Usage)
+    raw: Any = None
+    api: str = "responses"
+
+
+def _get(obj: Any, name: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def _normalize_responses(response: Any) -> NormalizedResponse:
+    texts: list[str] = []
+    tool_calls: list[ToolCall] = []
+    for item in _get(response, "output", None) or []:
+        item_type = _get(item, "type")
+        if item_type == "message":
+            for part in _get(item, "content", None) or []:
+                if _get(part, "type") == "output_text":
+                    texts.append(_get(part, "text", "") or "")
+        elif item_type == "function_call":
+            tool_calls.append(ToolCall(
+                id=_get(item, "call_id") or _get(item, "id") or "",
+                function=FunctionCall(
+                    name=_get(item, "name", ""),
+                    arguments=_get(item, "arguments", "") or "{}",
+                ),
+            ))
+
+    output_text = "".join(texts)
+    sdk_text = _get(response, "output_text", None)
+    if not output_text and isinstance(sdk_text, str):
+        output_text = sdk_text
+
+    status = _get(response, "status")
+    if tool_calls:
+        finish_reason = "tool_calls"
+    elif status == "incomplete":
+        # Learn recommends checking status on every response (reasoning tokens
+        # count against max_output_tokens).
+        reason = _get(_get(response, "incomplete_details") or {}, "reason")
+        finish_reason = "length" if reason == "max_output_tokens" else "content_filter"
+        logger.warning("Responses API returned status=incomplete (reason=%s)", reason)
+    else:
+        finish_reason = "stop"
+
+    raw_usage = _get(response, "usage")
+    usage = Usage()
+    if raw_usage is not None:
+        details = _get(raw_usage, "output_tokens_details") or {}
+        usage = Usage(
+            prompt_tokens=_get(raw_usage, "input_tokens", 0) or 0,
+            completion_tokens=_get(raw_usage, "output_tokens", 0) or 0,
+            total_tokens=_get(raw_usage, "total_tokens", 0) or 0,
+            reasoning_tokens=_get(details, "reasoning_tokens", 0) or 0,
+        )
+
+    return NormalizedResponse(
+        choices=[Choice(
+            message=Message(content=output_text, tool_calls=tool_calls or None),
+            finish_reason=finish_reason,
+        )],
+        output_text=output_text,
+        id=_get(response, "id"),
+        model=_get(response, "model"),
+        status=status,
+        usage=usage,
+        raw=response,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Parameter adaptation
+# ---------------------------------------------------------------------------
+
+_EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def adapt_reasoning_effort(info: ModelInfo, effort: str | None) -> str | None:
+    """Map a requested reasoning_effort to one the model accepts (None = omit)."""
+    if effort is None or info.reasoning_efforts is None:
+        return effort
+    if not info.reasoning_efforts:
+        logger.info("Model '%s' doesn't accept reasoning_effort; dropping it.", info.name)
+        return None
+    if effort in info.reasoning_efforts:
+        return effort
+    supported = [e for e in _EFFORT_ORDER if e in info.reasoning_efforts]
+    if effort in ("none", "minimal"):
+        # OpenAI GPT-6.2 guidance: if you used none or minimal, use low instead.
+        mapped = "low" if "low" in supported else supported[0]
+    elif effort in _EFFORT_ORDER:
+        rank = _EFFORT_ORDER.index(effort)
+        lower = [e for e in supported if _EFFORT_ORDER.index(e) <= rank]
+        mapped = lower[-1] if lower else supported[0]
+    else:
+        mapped = info.default_effort or supported[0]
+    _warn_once(
+        (info.name, effort),
+        "reasoning_effort='%s' isn't supported by '%s'; using '%s'.", effort, info.name, mapped,
+    )
+    return mapped
+
+
+def _apply_reasoning_budget(info: ModelInfo, params: dict[str, Any], effort: str | None) -> None:
+    """Raise small token caps on reasoning models so reasoning can't consume all output."""
+    if not info.is_reasoning or (effort or info.default_effort) == "none":
+        return
+    for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+        value = params.get(key)
+        if isinstance(value, int) and value < REASONING_MIN_OUTPUT_TOKENS:
+            _warn_once(
+                (info.name, "budget"),
+                "Raising %s from %d to %d for reasoning model '%s' (Learn: reserve at "
+                "least 25,000 tokens for reasoning and output).",
+                key, value, REASONING_MIN_OUTPUT_TOKENS, info.name,
+            )
+            params[key] = REASONING_MIN_OUTPUT_TOKENS
+
+
+def adapt_messages(info: ModelInfo, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Use the 'developer' role for reasoning models (never both system and developer)."""
+    if not info.uses_developer_role:
+        return list(messages)
+    return [{**m, "role": "developer"} if m.get("role") == "system" else m for m in messages]
+
+
+def adapt_chat_params(info: ModelInfo, params: dict[str, Any]) -> dict[str, Any]:
+    """Adapt Chat Completions parameters to what the model accepts."""
+    params = dict(params)
+    if "max_tokens" in params and info.uses_max_completion_tokens:
+        params["max_completion_tokens"] = params.pop("max_tokens")
+    if not info.sampling_params_supported:
+        dropped = [p for p in SAMPLING_PARAMS if params.pop(p, None) is not None]
+        if dropped:
+            logger.debug("Dropped unsupported params for '%s': %s", info.name, dropped)
+    return params
+
+
+def _to_responses_tool(tool: dict[str, Any]) -> dict[str, Any]:
+    if tool.get("type") == "function" and isinstance(tool.get("function"), dict):
+        return {"type": "function", **tool["function"]}
+    return tool
+
+
+def _to_responses_tool_choice(choice: Any) -> Any:
+    if isinstance(choice, dict) and isinstance(choice.get("function"), dict):
+        return {"type": "function", "name": choice["function"].get("name")}
+    return choice
+
+
+def _to_responses_text_format(response_format: dict[str, Any]) -> dict[str, Any]:
+    if response_format.get("type") == "json_schema" and "json_schema" in response_format:
+        return {"type": "json_schema", **response_format["json_schema"]}
+    return response_format
+
+
+def _to_responses_content(content: Any) -> Any:
+    if not isinstance(content, list):
+        return content
+    parts = []
+    for part in content:
+        ptype = part.get("type")
+        if ptype == "text":
+            parts.append({"type": "input_text", "text": part.get("text", "")})
+        elif ptype == "image_url":
+            url = part.get("image_url")
+            url = url.get("url") if isinstance(url, dict) else url
+            parts.append({"type": "input_image", "image_url": url})
+        else:
+            parts.append(part)
+    return parts
+
+
+def messages_to_responses_input(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert Chat Completions messages to Responses API input items."""
+    items: list[dict[str, Any]] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "tool":
+            items.append({
+                "type": "function_call_output",
+                "call_id": m.get("tool_call_id"),
+                "output": m.get("content") if isinstance(m.get("content"), str)
+                else json.dumps(m.get("content")),
+            })
+            continue
+        if role == "assistant" and m.get("tool_calls"):
+            if m.get("content"):
+                items.append({"role": "assistant", "content": m["content"]})
+            for tc in m["tool_calls"]:
+                fn = _get(tc, "function")
+                items.append({
+                    "type": "function_call",
+                    "call_id": _get(tc, "id"),
+                    "name": _get(fn, "name"),
+                    "arguments": _get(fn, "arguments") or "{}",
+                })
+            continue
+        items.append({"role": role, "content": _to_responses_content(m.get("content"))})
+    return items
+
+
+# Chat Completions params with no Responses equivalent (C2R mapping: seed → remove).
+_RESPONSES_UNSUPPORTED = ("seed", "n", "stop", "logit_bias", "presence_penalty",
+                          "frequency_penalty", "logprobs", "stream_options")
+
+
+def build_responses_kwargs(
+    info: ModelInfo,
+    messages: list[dict[str, Any]],
+    params: dict[str, Any],
+    tools: list[dict[str, Any]] | None,
+    reasoning_effort: str | None,
+    verbosity: str | None,
+) -> dict[str, Any]:
+    """Map Chat-Completions-style arguments to ``client.responses.create`` kwargs."""
+    params = dict(params)
+    kwargs: dict[str, Any] = {"input": messages_to_responses_input(adapt_messages(info, messages))}
+
+    for key in ("max_tokens", "max_completion_tokens"):
+        if key in params:
+            kwargs["max_output_tokens"] = params.pop(key)
+    if "max_output_tokens" in params:
+        kwargs["max_output_tokens"] = params.pop("max_output_tokens")
+
+    text: dict[str, Any] = dict(params.pop("text", None) or {})
+    response_format = params.pop("response_format", None)
+    if response_format:
+        text["format"] = _to_responses_text_format(response_format)
+    if verbosity and (info.supports_verbosity or not info.known):
+        text["verbosity"] = verbosity
+    if text:
+        kwargs["text"] = text
+
+    reasoning: dict[str, Any] = dict(params.pop("reasoning", None) or {})
+    if reasoning_effort:
+        reasoning["effort"] = reasoning_effort
+    if reasoning:
+        kwargs["reasoning"] = reasoning
+
+    if tools:
+        kwargs["tools"] = [_to_responses_tool(t) for t in tools]
+    if "tool_choice" in params:
+        kwargs["tool_choice"] = _to_responses_tool_choice(params.pop("tool_choice"))
+
+    if not info.sampling_params_supported:
+        for p in SAMPLING_PARAMS:
+            params.pop(p, None)
+    for p in _RESPONSES_UNSUPPORTED:
+        if params.pop(p, None) is not None:
+            logger.debug("Dropped '%s' (not supported by the Responses API).", p)
+
+    kwargs.update(params)
+    return kwargs
+
+
+def _apply_routing_config(
+    info: ModelInfo, kwargs: dict[str, Any], routing_config: dict[str, Any] | None
+) -> None:
+    """Per-request model router controls (preview): header + routing_config body."""
+    if not routing_config:
+        return
+    if not info.is_router:
+        logger.warning("routing_config ignored: '%s' isn't a model router model.", info.name)
+        return
+    kwargs["extra_headers"] = {**(kwargs.get("extra_headers") or {}), **ROUTER_CONTROLS_HEADER}
+    kwargs["extra_body"] = {**(kwargs.get("extra_body") or {}), "routing_config": routing_config}
+
+
+# ---------------------------------------------------------------------------
+# call_model
+# ---------------------------------------------------------------------------
 
 def call_model(
     client: AzureOpenAI | OpenAI,
     model_name: str,
-    messages: list[dict[str, str]],
-    deployment: Optional[str] = None,
+    messages: list[dict[str, Any]],
+    deployment: str | None = None,
+    *,
+    tools: list[dict[str, Any]] | None = None,
+    reasoning_effort: str | None = None,
+    verbosity: str | None = None,
+    routing_config: dict[str, Any] | None = None,
+    api: ApiChoice = "auto",
     **params: Any,
 ) -> Any:
     """
-    Call a model with automatic parameter and message adaptation.
+    Call a model with automatic parameter, message and API adaptation.
 
-    Handles:
-    - max_tokens → max_completion_tokens for v1 models
-    - Drops temperature/top_p for reasoning models
-    - system → developer role for reasoning models (GPT-5+, o-series)
+    Args:
+        client: Client from ``create_client``.
+        model_name: Model name used for capability lookup (e.g. "gpt-6.2-sol",
+            "model-router", "auto").
+        messages: Chat Completions style messages.
+        deployment: Deployment name if different from ``model_name``.
+        tools: Function tools in Chat Completions format (converted for Responses).
+        reasoning_effort: none/minimal/low/medium/high/xhigh/max; mapped to the
+            closest value the model accepts.
+        verbosity: low/medium/high (GPT-5+ only; dropped otherwise).
+        routing_config: Model router per-request controls (preview), e.g.
+            ``{"mode": "cost"}``; adds the ``Foundry-Features`` header.
+        api: "auto" (default) routes to the Responses API when
+            ``needs_responses_api()`` is True; "chat" / "responses" force one.
+        **params: Other Chat Completions parameters (max_tokens, temperature,
+            response_format, tool_choice, ...). Unsupported ones are dropped.
+            On reasoning models, max token caps below 25,000 are raised to
+            ``REASONING_MIN_OUTPUT_TOKENS`` unless the effort is "none".
+
+    Returns:
+        The Chat Completions response, or a ``NormalizedResponse`` with the same
+        ``choices[0].message`` shape when the Responses API was used.
     """
-    # max_tokens → max_completion_tokens for models that require it
-    if "max_tokens" in params and model_name in MAX_COMPLETION_TOKEN_MODELS:
-        params["max_completion_tokens"] = params.pop("max_tokens")
+    info = get_model_info(model_name)
+    effort = adapt_reasoning_effort(info, reasoning_effort)
+    params = dict(params)
+    _apply_reasoning_budget(info, params, effort)
 
-    # Reasoning models don't support temperature/top_p
-    if is_reasoning(model_name):
-        params.pop("temperature", None)
-        params.pop("top_p", None)
-
-    # Reasoning models use "developer" role instead of "system"
-    if uses_developer_role(model_name):
-        messages = [
-            {**m, "role": "developer"} if m.get("role") == "system" else m
-            for m in messages
-        ]
+    use_responses = api == "responses" or (
+        api == "auto" and needs_responses_api(model_name, bool(tools), effort)
+    )
+    target = deployment or model_name
 
     try:
+        if use_responses:
+            kwargs = build_responses_kwargs(info, messages, params, tools, effort, verbosity)
+            _apply_routing_config(info, kwargs, routing_config)
+            logger.debug("Routing '%s' to the Responses API.", target)
+            return _normalize_responses(client.responses.create(model=target, **kwargs))
+
+        kwargs = adapt_chat_params(info, params)
+        if tools:
+            kwargs["tools"] = tools
+        if effort:
+            kwargs["reasoning_effort"] = effort
+        if verbosity and (info.supports_verbosity or not info.known):
+            kwargs["verbosity"] = verbosity
+        _apply_routing_config(info, kwargs, routing_config)
         return client.chat.completions.create(
-            model=deployment or model_name,
-            messages=messages,
-            **params,
+            model=target,
+            messages=adapt_messages(info, messages),
+            **kwargs,
         )
     except Exception as e:
-        error_msg = str(e)
-        if "DeploymentNotFound" in error_msg or "404" in error_msg:
-            raise RuntimeError(
-                f"Deployment '{deployment or model_name}' not found. "
-                f"Check your deployment name in Azure portal or .env file. "
-                f"Available env vars: {model_name.upper().replace('-', '_').replace('.', '')}_DEPLOYMENT"
-            ) from e
-        if "401" in error_msg or "AuthenticationError" in error_msg:
-            raise RuntimeError(
-                f"Authentication failed for '{deployment or model_name}'. "
-                f"Run 'az login' for Entra ID auth, or check your API key."
-            ) from e
+        _raise_actionable(e, target, model_name)
         raise
+
+
+def _raise_actionable(e: Exception, target: str, model_name: str) -> None:
+    error_msg = str(e)
+    headers = getattr(getattr(e, "response", None), "headers", None) or {}
+    if headers.get("x-ms-budget-cause") == "budget_exceeded":
+        raise RuntimeError(
+            f"Request to '{target}' blocked by a Foundry cost control budget (HTTP 429, "
+            f"x-ms-budget-cause: budget_exceeded). Raise or reset the budget."
+        ) from e
+    if "410" in error_msg:
+        raise RuntimeError(
+            f"Model behind '{target}' is retired (410 Gone). Move to the replacement "
+            f"model; see get_model_info('{model_name}').replacement."
+        ) from e
+    if "DeploymentNotFound" in error_msg or "404" in error_msg:
+        env_var = DEPLOYMENT_ENV_VARS.get(
+            get_model_info(model_name).name,
+            model_name.upper().replace("-", "_").replace(".", "") + "_DEPLOYMENT",
+        )
+        raise RuntimeError(
+            f"Deployment '{target}' not found. "
+            f"Check your deployment name in Azure portal or .env file. "
+            f"Available env vars: {env_var}"
+        ) from e
+    if "401" in error_msg or "AuthenticationError" in error_msg:
+        raise RuntimeError(
+            f"Authentication failed for '{target}'. "
+            f"Run 'az login' for Entra ID auth, or check your API key."
+        ) from e

@@ -1,5 +1,7 @@
 # Building Your Golden Dataset — A Practical Guide
 
+> **Last verified:** December 2026
+
 One of the most common questions we hear is: *"This evaluation stuff sounds great in theory, but how do I actually get test data that represents my real workload? Isn't it going to be incredibly expensive?"*
 
 **Short answer: No.** You can build a useful golden dataset in a day, with zero manual labeling, using data you already have. This guide shows you how — with practical, copy-paste approaches for three common application archetypes.
@@ -12,7 +14,7 @@ One of the most common questions we hear is: *"This evaluation stuff sounds grea
 
 | Archetype | Description | Best Data Sources |
 |-----------|-------------|-------------------|
-| 🔹 **LLM-only app** | Direct chat completions (chatbot, summarizer, classifier, RAG) | Stored Completions, application logs |
+| 🔹 **LLM-only app** | Direct Responses or Chat Completions calls (chatbot, summarizer, classifier, RAG) | Application logs |
 | 🔹 **AI Gateway app** | LLM calls routed through Azure API Management or similar proxy | APIM LLM logs, Log Analytics |
 | 🔹 **Agent-based app** | Multi-step workflows with tool calling, planning, orchestration | Trace logs, synthetic simulation |
 
@@ -24,181 +26,19 @@ Each archetype has different data capture points. Pick the one that matches your
 
 Real production data is the single best source for a golden dataset. It captures the actual queries your users send — including edge cases, slang, ambiguous inputs, and failure modes that synthetic data misses.
 
-### Option A: Azure OpenAI Stored Completions
+### Option A: Azure OpenAI Stored Completions (retired)
 
-The **Stored Completions API** captures your production requests and responses server-side, with zero changes to your application logic. Just add `store=True`:
+> **⚠️ Important — Stored Completions no longer work.** "Microsoft Foundry is retiring stored completions on October 15, 2026. After that date, the Stored Completions UI and API stop working." "You can't directly export or migrate existing stored completions" ([Migrate from stored completions](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)). If your capture pipeline still sends `store=True` on Chat Completions or reads `client.chat.completions.list(...)`, replace it.
 
-```python
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=messages,
-    store=True,                          # ← Captures this request
-    metadata={"use_case": "rag", "version": "v2.1"}  # ← Tag for filtering
-)
-```
+The official replacements, by scenario ([same page](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)):
 
-**What gets captured:**
-- Full input messages (system prompt, user query, context)
-- Model response
-- Token counts
-- Your custom metadata tags
+| What you used stored completions for | Replacement | In this guide |
+|---|---|---|
+| Capturing requests and responses of an LLM app | Move generation to the **Responses API** and log the interactions yourself | [Option C: Application-Level Logging](#option-c-application-level-logging) |
+| Creating evaluation datasets from agent behavior | **Agent Traces** → datasets (Foundry-hosted agents: connect the project to Application Insights) | [Strategy 3](#strategy-3-agent-specific-techniques) |
+| Traffic already behind a gateway | APIM GenAI gateway logs | [Option B](#option-b-azure-api-management-ai-gateway-logs) |
 
-#### Enabling Stored Completions in Frameworks
-
-Most production apps don't call the OpenAI SDK directly — they use LangChain, Semantic Kernel, LlamaIndex, or Spring AI. Here's how to pass `store=True` in each:
-
-**LangChain (Python)** — use `model_kwargs` at init or `extra_body` per call:
-
-```python
-from langchain_openai import AzureChatOpenAI
-
-# Option 1: Enable for ALL calls from this instance
-llm = AzureChatOpenAI(
-    azure_deployment="gpt-4o",
-    api_version="2025-03-01-preview",
-    model_kwargs={
-        "store": True,
-        "metadata": {"use_case": "rag", "version": "v2.1"},
-    },
-)
-response = llm.invoke("What is our refund policy?")
-
-# Option 2: Enable per call (LangChain ≥ 0.3)
-llm = AzureChatOpenAI(azure_deployment="gpt-4o", api_version="2025-03-01-preview")
-response = llm.invoke(
-    "What is our refund policy?",
-    extra_body={"store": True, "metadata": {"use_case": "rag"}},
-)
-```
-
-**Semantic Kernel (Python)** — use `extra_body` in `PromptExecutionSettings`:
-
-```python
-from semantic_kernel import Kernel
-from semantic_kernel.connectors.ai.open_ai import AzureChatCompletion
-from semantic_kernel.connectors.ai.open_ai import AzureChatPromptExecutionSettings
-
-kernel = Kernel()
-kernel.add_service(AzureChatCompletion(
-    deployment_name="gpt-4o",
-    endpoint="https://your-resource.openai.azure.com/",
-    api_key="your-key",
-))
-
-settings = AzureChatPromptExecutionSettings(
-    extra_body={
-        "store": True,
-        "metadata": {"use_case": "rag"},
-    }
-)
-result = await kernel.invoke_prompt("What is our refund policy?", settings=settings)
-```
-
-**Semantic Kernel (C#)** — use `AzureOpenAIPromptExecutionSettings.Store`:
-
-```csharp
-using Microsoft.SemanticKernel;
-using Microsoft.SemanticKernel.Connectors.AzureOpenAI;
-
-var settings = new AzureOpenAIPromptExecutionSettings
-{
-    Store = true,
-    Metadata = new Dictionary<string, string>
-    {
-        ["use_case"] = "rag",
-        ["version"] = "v2.1"
-    }
-};
-
-var result = await kernel.InvokePromptAsync("What is our refund policy?", new(settings));
-```
-
-**LlamaIndex (Python)** — use `additional_kwargs`:
-
-```python
-from llama_index.llms.azure_openai import AzureOpenAI
-
-llm = AzureOpenAI(
-    deployment_name="gpt-4o",
-    api_version="2025-03-01-preview",
-    additional_kwargs={
-        "store": True,
-        "metadata": {"use_case": "rag"},
-    },
-)
-response = llm.complete("What is our refund policy?")
-```
-
-**Spring AI (Java)** — use `AzureOpenAiChatOptions`:
-
-```java
-import org.springframework.ai.azure.openai.AzureOpenAiChatOptions;
-
-var options = AzureOpenAiChatOptions.builder()
-    .withDeploymentName("gpt-4o")
-    .withStore(true)
-    .withMetadata(Map.of("use_case", "rag"))
-    .build();
-
-var response = chatModel.call(new Prompt("What is our refund policy?", options));
-```
-
-**Direct REST / curl** — add `"store": true` to the JSON body:
-
-```bash
-curl https://YOUR-RESOURCE.openai.azure.com/openai/v1/chat/completions \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-4o",
-    "store": true,
-    "metadata": {"use_case": "rag"},
-    "messages": [{"role": "user", "content": "What is our refund policy?"}]
-  }'
-```
-
-> **💡 Tip:** You don't need to enable stored completions for all traffic. Enable it on a **sampling basis** — e.g., 10% of requests, or only for specific use cases via metadata tags. This keeps storage manageable while still giving you representative production data for evaluation.
-
-> **⚠️ API version:** Stored completions require the **v1 API** (`/openai/v1/chat/completions`) or `api-version=2025-03-01-preview` or later. If your framework is using an older API version, update it first.
-
-**Then export to a golden dataset:**
-
-```python
-# Fetch stored completions filtered by metadata
-# Requires v1 API: client = OpenAI(base_url="https://RESOURCE.openai.azure.com/openai/v1/")
-stored = client.chat.completions.list(
-    metadata={"use_case": "rag"},
-    limit=200,
-)
-
-# Convert to evaluation JSONL
-import json
-
-with open("golden_dataset.jsonl", "w") as f:
-    for completion in stored:
-        # Retrieve full messages for this completion
-        msgs = client.chat.completions.messages.list(completion.id)
-        user_msg = next((m.content for m in msgs if m.role == "user"), "")
-        system_msg = next((m.content for m in msgs if m.role == "system"), "")
-
-        record = {
-            "prompt": user_msg,
-            "system_prompt": system_msg,
-            "expected_output": completion.choices[0].message.content,
-            "context": system_msg,  # Or extract from RAG context if applicable
-            "metadata": {"model": completion.model, "id": completion.id},
-        }
-        json.dump(record, f)
-        f.write("\n")
-```
-
-> **📝 Note:** The Stored Completions API uses the v1 endpoint (`/openai/v1/`). If you're using the legacy `AzureOpenAI` client with `api-version`, switch to the `OpenAI` client with `base_url`. See the [API Changes guide](api-changes-by-model.md) for details.
->
-> For the latest API surface and field names, see the **[official Stored Completions documentation](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/stored-completions)**.
-
-> **Cost:** Stored completions are retained for 30 days at no extra charge. You're capturing data you're already paying to generate.
-
-> **Privacy:** Stored completions inherit your Azure OpenAI data processing terms. Data stays in your Azure tenant. Apply PII scrubbing before using in evaluation if needed.
+> **📝 Note:** Files you already exported are ordinary JSONL and don't depend on the API. Per the same page, existing jobs created from stored-completions datasets also continue to work.
 
 ### Option B: Azure API Management (AI Gateway) Logs
 
@@ -264,22 +104,26 @@ ApiManagementGatewayLlmLogs
 
 ### Option C: Application-Level Logging
 
-If you don't use Stored Completions or APIM, instrument your application code:
+If you don't use APIM, instrument your application code. This is also the replacement for the retired Stored Completions capture. The helper below accepts both Responses API and Chat Completions results:
 
 ```python
 import json, datetime
 
 def log_interaction(messages, response, metadata=None):
     """Log a single LLM interaction for later evaluation."""
+    if hasattr(response, "output_text"):  # Responses API
+        text = response.output_text
+        tokens = {"input": response.usage.input_tokens, "output": response.usage.output_tokens}
+    else:  # Chat Completions
+        text = response.choices[0].message.content
+        tokens = {"input": response.usage.prompt_tokens, "output": response.usage.completion_tokens}
     record = {
-        "timestamp": datetime.datetime.utcnow().isoformat(),
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "messages": messages,
-        "response": response.choices[0].message.content,
+        "response": text,
+        "status": getattr(response, "status", None),  # Responses: skip "incomplete" rows
         "model": response.model,
-        "tokens": {
-            "prompt": response.usage.prompt_tokens,
-            "completion": response.usage.completion_tokens,
-        },
+        "tokens": tokens,
         "metadata": metadata or {},
     }
     with open("production_logs.jsonl", "a") as f:
@@ -376,7 +220,7 @@ report = evaluator.run()
    ```
 3. **Install SDK:** `pip install azure-ai-textanalytics azure-identity`
 
-> **💰 Cost:** PII detection is ~€0.75 per 1,000 text records. For a 200-record golden dataset, that's **€0.15**. Free tier covers 5,000 records/month.
+> **💰 Cost:** PII detection is billed per text record by Azure AI Language; a golden dataset of a few hundred records is a small job. See the [Azure AI Language pricing page](https://azure.microsoft.com/pricing/details/cognitive-services/language-service/) for current rates and free-tier limits.
 
 > **🌍 Language support:** Azure AI Language PII detection supports [70+ languages](https://learn.microsoft.com/en-us/azure/ai-services/language-service/personally-identifiable-information/language-support), including German (de), Spanish (es), French (fr), Italian (it), Japanese (ja), and more. Set the `language` parameter to match your data (default: `"en"`).
 
@@ -391,11 +235,12 @@ If your app is new or you need to test scenarios you haven't seen in production 
 The `azure-ai-evaluation` SDK includes a `Simulator` that generates realistic user queries from your documents or domain description:
 
 ```python
+import os
 from azure.ai.evaluation.simulator import Simulator
 
 simulator = Simulator(model_config={
     "azure_endpoint": AZURE_OPENAI_ENDPOINT,
-    "azure_deployment": "gpt-4o",
+    "azure_deployment": os.environ["GENERATOR_DEPLOYMENT"],  # e.g. gpt-5.1; not model router
 })
 
 # Generate queries from your domain documents
@@ -431,7 +276,7 @@ FEW_SHOT_EXAMPLES = [
 ]
 
 response = client.chat.completions.create(
-    model="gpt-4o",
+    model=GENERATOR_DEPLOYMENT,  # a current chat model deployment
     messages=[{
         "role": "system",
         "content": (
@@ -568,6 +413,8 @@ with open("agent_golden_dataset.jsonl", "w") as f:
         f.write("\n")
 ```
 
+> **💡 Tip — Foundry agents.** For Foundry-hosted or prompt agents, connect the project to Application Insights and use **Agent Traces** to create evaluation datasets instead of a hand-rolled trace logger ([Migrate from stored completions](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)). With [Human in the loop](https://learn.microsoft.com/azure/foundry/observability/how-to/human-in-the-loop) (preview), reviewers annotate traces with ratings and expected outputs, and Foundry can generate a per-row [task-level rubric](rubric-evaluation.md) from them.
+
 ### Synthetic Agent Scenarios
 
 For new tools or flows you haven't seen in production, generate synthetic scenarios:
@@ -581,7 +428,7 @@ TOOL_SCHEMAS = [
 ]
 
 response = client.chat.completions.create(
-    model="gpt-4o",
+    model=GENERATOR_DEPLOYMENT,  # a current chat model deployment
     messages=[{
         "role": "system",
         "content": (
@@ -692,13 +539,13 @@ If you need reference-based metrics (accuracy, exact match), here are cost-effec
 
 1. **Use Model A's output as "reference"** — You're migrating *from* Model A, so its outputs are your current baseline. Mark them as reference and check if Model B matches.
 
-2. **LLM-assisted labeling** — Have a strong model (GPT-4o, GPT-5.2) generate ground truth, then have a human spot-check 10-20%:
+2. **LLM-assisted labeling** — Have a strong current model (for example GPT-5.5 or GPT-6.2 Sol) generate ground truth, then have a human spot-check 10-20%:
 
 ```python
 # Auto-generate ground truth with a strong model
 for record in golden_dataset:
     reference = client.chat.completions.create(
-        model="gpt-5.2",  # Strongest available model
+        model=REFERENCE_DEPLOYMENT,  # a strong current model, e.g. gpt-6.2-sol
         messages=[
             {"role": "system", "content": "Answer accurately and concisely."},
             {"role": "user", "content": record["query"]}
@@ -739,8 +586,8 @@ evaluation/
 > **Import format:** Use **RAG** (if you have context passages) or **General** (free-form prompts). See [Formatting Data for the Evaluation Tool](#formatting-data-for-the-evaluation-tool) below.
 
 ```bash
-# Day 1: Enable stored completions in production
-# Add store=True to your chat.completions.create() calls
+# Day 1: Log Responses / Chat Completions calls in production
+# (log_interaction() from Option C; Stored Completions retired 2026-10-15)
 
 # Day 2: Export 200 records, convert to RAG or General import format
 # → rag_import.json or general_import.json
@@ -748,7 +595,7 @@ evaluation/
 # Day 3: Run evaluation
 python -c "
 from src.evaluate.scenarios import create_rag_evaluator
-evaluator = create_rag_evaluator(source_model='gpt-4o', target_model='gpt-4.1')
+evaluator = create_rag_evaluator(source_model='gpt-4o', target_model='gpt-5.1')
 report = evaluator.run(dataset='golden_dataset.jsonl')
 report.print_report()
 "
@@ -790,7 +637,6 @@ report.print_report()
 
 | Approach | Records | Compute Effort | Setup Time |
 |----------|---------|---------------|------------|
-| Stored Completions export | 200 | No extra (data already generated) | 1 hour |
 | APIM log export | 200 | No extra (logs already collected) | 1 hour |
 | App-level log sampling | 200 | No extra (code instrumentation) | 2 hours |
 | Synthetic generation (SDK Simulator) | 100 | Minimal (LLM inference) | 30 min |
@@ -804,7 +650,7 @@ report.print_report()
 
 ## Formatting Data for the Evaluation Tool
 
-Once you have captured production data (via Stored Completions, APIM logs, or application logging), you need to format it into one of the **five task types** recognized by the evaluation tool's import feature. The tool accepts both **JSON** and **CSV** files; CSV files are automatically converted to JSON on import.
+Once you have captured production data (via APIM logs, application logging, or agent traces), you need to format it into one of the **five task types** recognized by the evaluation tool's import feature. The tool accepts both **JSON** and **CSV** files; CSV files are automatically converted to JSON on import.
 
 > **📄 For exact field schemas, sample records, and CSV escaping rules, see the [Import Samples](/import-samples) page** in the evaluation tool. The examples below show how to map your raw captured data into each task-specific format.
 
@@ -926,7 +772,7 @@ When creating CSV files for import, keep these rules in mind:
 
 ## Formatting Data for the Evaluation Tool
 
-Once you have captured production data (via Stored Completions, APIM logs, or application logging), you need to format it into one of the **five task types** recognized by the evaluation tool's import feature. The tool accepts both **JSON** and **CSV** files; CSV files are automatically converted to JSON on import.
+Once you have captured production data (via APIM logs, application logging, or agent traces), you need to format it into one of the **five task types** recognized by the evaluation tool's import feature. The tool accepts both **JSON** and **CSV** files; CSV files are automatically converted to JSON on import.
 
 > **📄 For exact field schemas, sample records, and CSV escaping rules, see the [Import Samples](/import-samples) page** in the evaluation tool. The examples below show how to map your raw captured data into each task-specific format.
 
@@ -1050,5 +896,6 @@ When creating CSV files for import, keep these rules in mind:
 
 - **[Evaluation Guide](evaluation-guide.md)** — run your golden dataset through the evaluation framework
 - **[Cloud Eval Tracking](cloud-eval-tracking-across-models.md)** — track metrics across model generations in Foundry
+- **[Rubric Evaluation](rubric-evaluation.md)** — score your golden dataset against your own business rules
 - **[Lifecycle Best Practices](llm-upgrade-lifecycle-best-practices.md)** — integrate golden dataset maintenance into your upgrade lifecycle
 - **[📄 Import Samples](/import-samples)** — exact JSON and CSV schemas for each task type, with copy-paste examples

@@ -4,7 +4,7 @@
 Runs the FULL pipeline with real Azure OpenAI models:
 1. Embeds 20 knowledge base documents
 2. Runs 15 golden test cases through gpt-4o (baseline)
-3. Runs same tests through gpt-4.1 (migration target)
+3. Runs same tests through gpt-6.2-sol (migration target)
 4. Compares retrieval stability, answer changes, and timing
 5. Runs full dual-layer evaluation (E2E + task-level + per-category)
 6. Exports JSON audit trail
@@ -29,6 +29,7 @@ from dotenv import load_dotenv
 load_dotenv(_REPO_ROOT / ".env")
 
 from src.clients import create_client, call_model
+from src.config import DEFAULT_EVAL_MODEL
 from samples.rag_pipeline.knowledge_base import KnowledgeBase
 from samples.rag_pipeline.pipeline import RAGPipeline, PipelineConfig, PipelineResult
 from samples.rag_pipeline.evaluate_pipeline import (
@@ -62,12 +63,12 @@ ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
 # Using Entra ID auth — no API key needed
 
 SOURCE_MODEL = os.getenv("RAG_SOURCE_MODEL", "gpt-4o")
-TARGET_MODEL = os.getenv("RAG_TARGET_MODEL", "gpt-4.1")
+TARGET_MODEL = os.getenv("RAG_TARGET_MODEL", "gpt-6.2-sol")
 EMBEDDING_MODEL = os.getenv("RAG_EMBEDDING_MODEL", "text-embedding-3-large")
 REPHRASER_MODEL = os.getenv("RAG_REPHRASER_MODEL", "gpt-4o-mini")
 
 # Use an INDEPENDENT judge model (not source or target) to avoid self-eval bias
-JUDGE_MODEL = os.getenv("RAG_JUDGE_MODEL", "gpt-4o")
+JUDGE_MODEL = os.getenv("RAG_JUDGE_MODEL", DEFAULT_EVAL_MODEL)
 
 
 def separator(title: str) -> None:
@@ -130,7 +131,7 @@ def main():
     avg_a = sum(r.total_ms for r in results_a) / len(results_a)
     print(f"\n  Average latency ({SOURCE_MODEL}): {avg_a:.0f}ms per query")
 
-    # ── Step 3: Run Pipeline — Target Model (gpt-4.1) ────────────────────
+    # ── Step 3: Run Pipeline — Target Model (gpt-6.2-sol) ────────────────
     separator(f"Step 3: Running Pipeline with {TARGET_MODEL} + rephraser={REPHRASER_MODEL}")
     config_b = PipelineConfig(
         generator_model=TARGET_MODEL,
