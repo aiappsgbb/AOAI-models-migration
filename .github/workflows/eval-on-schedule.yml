@@ -21,7 +21,7 @@ on:
         default: 'gpt-4o'
       target_model:
         description: 'Target model (migration candidate)'
-        default: 'gpt-4.1'
+        default: 'gpt-6.2-sol'
 
 jobs:
   evaluate:
@@ -35,12 +35,12 @@ jobs:
       matrix:
         include:
           - source: ${{ github.event.inputs.source_model || 'gpt-4o' }}
-            target: ${{ github.event.inputs.target_model || 'gpt-4.1' }}
+            target: ${{ github.event.inputs.target_model || 'gpt-6.2-sol' }}
           # Add more model pairs to test in parallel:
           # - source: gpt-4o
-          #   target: gpt-5.4-mini
+          #   target: gpt-6-luna
           # - source: gpt-4o-mini
-          #   target: gpt-4.1-mini
+          #   target: gpt-5.4-mini
 
     env:
       AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}

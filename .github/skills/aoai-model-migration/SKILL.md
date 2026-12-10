@@ -1,328 +1,253 @@
 ---
 name: aoai-model-migration
 description: >
-  Migrate Azure OpenAI applications from GPT-4o/GPT-4o-mini to newer models
-  (GPT-4.1, GPT-5, GPT-5.1 through GPT-5.4, o-series).
-  Covers API changes, client configuration, parameter adaptation, prompt adjustments,
-  and authentication.
-  USE FOR: migrate model, switch model, upgrade model, GPT-4o replacement,
-  AzureOpenAI to OpenAI client, v1 API, max_completion_tokens, reasoning_effort,
-  developer role, system role, parameter adaptation, client factory, model classification.
+  Upgrade Azure OpenAI / Foundry apps from any older model (GPT-4o, GPT-4.1,
+  GPT-5.x, o-series, *-chat) to GPT-5.5, GPT-5.6, GPT-6.x or model router: v1
+  OpenAI client and Entra scope, capability registry, parameter adaptation
+  (reasoning_effort per model), tools-on-Chat-Completions breaking change,
+  Responses API migration, prompt adjustments.
+  USE FOR: migrate model, upgrade model, switch model, GPT-4o replacement,
+  o-series replacement, GPT-5.6, GPT-6, gpt-6.2, gpt-6-luna, Responses API,
+  Chat Completions to Responses, tools fail on Chat Completions, AzureOpenAI to
+  OpenAI client, v1 API, Entra token scope, max_completion_tokens, reasoning_effort,
+  developer role, sampling parameters, model router, model="auto", call_model,
+  get_model_info, needs_responses_api.
   DO NOT USE FOR: retirement dates or lifecycle planning (use aoai-model-lifecycle),
-  evaluation or A/B testing (use aoai-migration-evaluation).
+  evaluation, rubric, judge or Agent Optimizer (use aoai-migration-evaluation),
+  phased rollout plans (use aoai-migration-plan).
 ---
 
-# Azure OpenAI Model Migration Skill
+# Azure OpenAI Model Upgrade Skill
 
-> **⚠️ Retirement dates and model availability change frequently.** Always verify against the **[official Azure OpenAI Model Retirements page](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements)**.
+> Last verified: December 2026
+
+> **⚠️ Important:** Models, parameters and dates change often. The authoritative pages are the [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule), [reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) and the [v1 API lifecycle](https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle). Where official sources disagree, this skill states both and leaves the point open: never fill the gap by inference.
 
 ## Purpose
 
-Guide developers through migrating Azure OpenAI applications from GPT-4o / GPT-4o-mini to newer model families (GPT-4.1, GPT-5, GPT-5.1, GPT-5.2) and o-series reasoning models (o1 → o3, o3-mini → o4-mini). This skill covers API surface changes, client configuration, parameter adaptation, and prompt adjustments.
+Guide code-level upgrades between Azure OpenAI model families: pick a target, switch to the v1 client, adapt parameters per model, move tool calls to the Responses API where required, or replace a pinned model with model router. Scope is any upgrade, not only GPT-4o.
 
 ## When to Use
 
-- Migrating from GPT-4o or GPT-4o-mini to any newer Azure OpenAI model
-- Migrating o-series models (o1 → o3, o3-mini → o4-mini)
-- Adapting code to the new v1 API (`/openai/v1/`) used by GPT-4.1+ and GPT-5+
-- Adapting parameters and system prompts for reasoning models (GPT-5, GPT-5.1, GPT-5.2, o-series)
-- Choosing the right replacement model for a given workload
+- Upgrading GPT-4o / GPT-4.1 / GPT-5.x / o-series / `*-chat` code to GPT-5.5, GPT-5.6 or GPT-6.x
+- Function tools started failing after a model switch (GPT-6.x on Chat Completions)
+- Migrating Chat Completions code to the Responses API
+- Setting `reasoning_effort`, `max_completion_tokens` / `max_output_tokens`, roles, sampling parameters
+- Evaluating model router (deployment or `model="auto"`) as the target instead of one model
 
-## Migration Paths
+## 1. Choose the Target
 
-### GPT Series
+Full matrix and decision tree: [`docs/migration-paths.md`](../../../docs/migration-paths.md). Dates: [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md).
 
-| Source Model | Target Model | Type | Best For |
-|---|---|---|---|
-| GPT-4o / GPT-4.1 | **GPT-5.4-mini** | Reasoning | **Recommended** — comparable quality at lower cost/latency (tier-down strategy) |
-| GPT-4o-mini / GPT-4.1-mini | **GPT-5.4-nano** | Reasoning | **Recommended** — comparable quality at a fraction of the cost |
-| GPT-4o | **GPT-5.1** | Reasoning | Official auto-migration target (Standard deployments, completed March 2026) |
-| GPT-4o | **GPT-5.4** | Reasoning | Best overall quality (Mar 2026), longest runway |
-| GPT-4o-mini | **GPT-4.1-mini** | Standard | Official auto-migration target (Standard deployments) |
-
-> **💡 Tier-down strategy:** Newer-generation smaller models match or exceed older-generation larger ones with better latency and lower cost. Target **GPT-5.4-mini** instead of GPT-4.1/GPT-5, and **GPT-5.4-nano** instead of GPT-4.1-mini — longer runway (Sep 2027), better quality-to-cost tradeoff.
-
-> **📝 Note:** GPT-4o Standard deployments were auto-upgraded to GPT-5.1 and retired on 2026-03-31. GPT-4.1 family was deprecated on 2026-04-14 (no new customers).
-
-### o-Series (Reasoning Models)
-
-| Source Model | Target Model | Type | Best For |
-|---|---|---|---|
-| o1 | **o3** | Reasoning | Successor reasoning model |
-| o3-mini | **o4-mini** | Reasoning | Faster, cheaper reasoning |
-| o1-pro | **o3-pro** | Reasoning | Pro-tier reasoning |
-
-### How to Choose
-
-| Priority | GPT-4o replacement | GPT-4o-mini replacement |
+| Current model | Official replacement | Notes |
 |---|---|---|
-| **Best quality/latency tradeoff** | GPT-5.4-mini | GPT-5.4-nano |
-| **Best overall quality** | GPT-5.4 | GPT-5.4-mini |
-| **Best reasoning / agentic** | GPT-5.4 | GPT-5.4-mini |
-| **Lowest cost** | GPT-5.4-nano | GPT-5.4-nano |
+| `gpt-4o` (all versions) | `gpt-5.1` | Auto-upgrade on Global Standard / Data Zone Standard only; Provisioned isn't auto-upgraded |
+| `gpt-4o-mini`, `gpt-4.1` family | none listed | Retire 2027-04-14; choose by evaluation |
+| `o1`, `o1-pro`, `o3`, `o3-pro`, `o3-deep-research` | `gpt-5.6-sol` ⁴ | Retirement date 2026-11-19 has passed |
+| `o3-mini`, `o4-mini` | `gpt-5.6-terra` ⁴ | Retirement date 2026-11-19 has passed |
+| `gpt-5-chat` … `gpt-5.3-chat` | `gpt-chat-latest` (Preview) | Retired 2026-06-29 |
+| GPT-5.x, GPT-6.x | none listed | Pick by capability and runway |
 
-## Key API Changes
+⁴ gpt-5.6 isn't offered for Batch or Regional Standard; suggested (untested) starting points: Global/US DZ Batch → `gpt-5.4`/`gpt-5.4-mini`, EU DZ Batch → `gpt-4.1`/`gpt-4.1-mini`, Regional Standard → `gpt-5.1`, Provisioned → check availability.
 
-### 1. Client Configuration
+Quick guidance (each one ends in an evaluation, see `aoai-migration-evaluation`):
 
-GPT-4.1+ and GPT-5+ use the **v1 API**, which requires the `OpenAI` client instead of `AzureOpenAI`.
+- **GPT-4.x, minimal behavior change:** `gpt-5.1` (defaults to `none`) or `gpt-6-luna` with `reasoning_effort: "none"` (OpenAI: "Most GPT-4.x use cases are expected to migrate with this setting").
+- **Tools on Chat Completions, no API migration yet:** `gpt-5.6-*` (effort omitted or `none`), or `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-terra` with `none`.
+- **Longest documented runway:** `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-sol` (2028-03-11). `gpt-6.1-terra` retires earlier (2027-10-26). `gpt-6.2-*` retirement isn't in the schedule yet.
+- **Mixed workload, don't want to pin:** model router (section 7).
+- The Astra / Sol / Luna / Terra suffixes have **no documented positioning**; choose by your own evaluation results.
 
-**Before (GPT-4o — versioned API):**
+> **⚠️ Important:** Never target a model whose retirement date has passed (o-series, codex-mini, `*-chat`), even if a catalog page still lists it. Whether the o-series retirement took effect is **not documented**.
 
-```python
-from openai import AzureOpenAI
-from azure.identity import DefaultAzureCredential, get_bearer_token_provider
+## 2. Client and Authentication (v1 API)
 
-token_provider = get_bearer_token_provider(
-    DefaultAzureCredential(),
-    "https://cognitiveservices.azure.com/.default"
-)
-
-client = AzureOpenAI(
-    azure_ad_token_provider=token_provider,
-    api_version="2024-12-01-preview",
-    azure_endpoint=AZURE_OPENAI_ENDPOINT
-)
-```
-
-**After (GPT-4.1 / GPT-5 — v1 API):**
+Use the standard `OpenAI()` client with `base_url` ending in `/openai/v1/`; "api-version is no longer a required parameter with the v1 GA API". `OpenAI()` refreshes Entra tokens itself: pass the token **provider** (callable) as `api_key`, not a token string. `AzureOpenAI` is legacy only.
 
 ```python
 from openai import OpenAI
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
 token_provider = get_bearer_token_provider(
-    DefaultAzureCredential(),
-    "https://cognitiveservices.azure.com/.default"
+    DefaultAzureCredential(), "https://ai.azure.com/.default"
 )
-
 client = OpenAI(
-    api_key=token_provider(),
-    base_url=f"{AZURE_OPENAI_ENDPOINT}/openai/v1/"
+    base_url="https://YOUR-RESOURCE-NAME.openai.azure.com/openai/v1/",
+    api_key=token_provider,
 )
 ```
 
-### 2. Model Family Classification
+> **📝 Note — Entra scope conflict:** `https://ai.azure.com/.default` is used by the v1 lifecycle, supported-languages, reasoning SDK samples and the model router quickstart; `https://cognitiveservices.azure.com/.default` still appears in the "navigate from classic" sample and the reasoning page's REST prerequisite. Keep the scope configurable and test it on your resource. In this repo: `V1_TOKEN_SCOPE` / `CLASSIC_TOKEN_SCOPE` in `src/clients.py`, override with `AZURE_OPENAI_TOKEN_SCOPE`.
 
-Use these sets to determine which API and parameters a model requires:
+- **Roles:** Cognitive Services OpenAI User (v1 page); model router needs **Foundry User** (previously Azure AI User).
+- **Preview features** use feature headers, not a preview `api-version`.
+- **Retired surfaces to remove:** `azure-ai-inference` (retired 2026-08-26, move to `openai`), Assistants API (sunset 2026-08-26, use Foundry Agents + Responses), stored completions (retired 2026-10-15).
+
+## 3. Capability Registry (this repo)
+
+`src/config.py` describes every known model in `MODEL_REGISTRY` as a `ModelInfo` (v1 or classic, reasoning, allowed `reasoning_efforts`, `default_effort`, `tools_on_chat_completions` = `yes` / `effort_none_only` / `no`, `sampling_params_supported`, lifecycle, `retirement_date`, `replacement`, `is_router`).
 
 ```python
-# Models using the new v1 API (OpenAI client with /openai/v1/ endpoint)
-V1_MODELS = {
-    "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
-    "gpt-5", "gpt-5.1", "gpt-5.2", "gpt-5-mini", "gpt-5-nano",
-    "gpt-5-pro", "gpt-5-codex", "gpt-5.1-codex", "gpt-5.1-codex-mini",
-    "gpt-5.2-codex", "gpt-5.3-codex",
-    "gpt-5.4", "gpt-5.4-pro", "gpt-5.4-mini", "gpt-5.4-nano",
-    "codex-mini",
-}
+from src.config import get_model_info, needs_responses_api
 
-# Reasoning models (no temperature/top_p, use max_completion_tokens, developer role)
-REASONING_MODELS = {
-    "gpt-5", "gpt-5.1", "gpt-5.2", "gpt-5-mini", "gpt-5-nano",
-    "gpt-5-pro", "gpt-5.3-codex", "gpt-5.2-codex",
-    "gpt-5.4", "gpt-5.4-pro", "gpt-5.4-mini", "gpt-5.4-nano",
-}
-
-# o-series reasoning models (also no temperature/top_p, use max_completion_tokens)
-# Note: o-series use the classic AzureOpenAI client, NOT the v1 API
-O_SERIES_MODELS = {
-    "o1", "o1-pro", "o3-mini", "o3", "o3-pro", "o3-deep-research", "o4-mini",
-}
+info = get_model_info("gpt-6.2-sol-2026-11-17")   # version suffix resolved
+info.reasoning_efforts            # ('low', 'medium', 'high', 'xhigh', 'max')
+info.tools_on_chat_completions    # 'no'
+needs_responses_api("gpt-6-luna", has_tools=True, reasoning_effort="medium")  # True
+needs_responses_api("gpt-6-luna", has_tools=True, reasoning_effort="none")    # False
 ```
 
-### 3. Parameter Adaptation
+- Unknown models get safe defaults (v1 client, no sampling parameters, tools via Responses) and a warning: add new models to `MODEL_REGISTRY` from the official pages.
+- Other helpers: `is_v1()`, `is_reasoning()`, `is_o_series()`, `uses_developer_role()`, `is_router()`, `load_config()` (deployment env vars such as `GPT6_LUNA_DEPLOYMENT`, `GPT62_SOL_DEPLOYMENT`, `MODEL_ROUTER_DEPLOYMENT`).
 
-| Parameter | GPT-4o | GPT-4.1 | GPT-5 / GPT-5.x | o-series (o1, o3, o4-mini) |
+`src/clients.py`:
+
+```python
+from src.clients import create_client, call_model
+
+client = create_client("gpt-6.2-sol")          # OpenAI v1 + Entra by default
+resp = call_model(client, "gpt-6.2-sol", messages,
+                  deployment="my-gpt62-sol",   # optional
+                  tools=tools,                 # Chat Completions format
+                  reasoning_effort="medium",
+                  max_tokens=30000)
+print(resp.choices[0].message.content)
+```
+
+`call_model(client, model_name, messages, deployment=None, *, tools=None, reasoning_effort=None, verbosity=None, routing_config=None, api="auto", **params)`:
+- maps `reasoning_effort` to the closest value the model accepts (`none`/`minimal` → `low` where `none` is rejected);
+- renames `max_tokens`, drops sampling parameters, maps `system` → `developer`;
+- raises token caps below 25,000 on reasoning models (unless effort is `none`);
+- **routes to the Responses API automatically** when `needs_responses_api()` is true and returns the same `choices[0].message` shape (`api="chat"` / `"responses"` forces one);
+- adds the router controls header when `routing_config` is set; turns `410 Gone` and budget `429` (`x-ms-budget-cause: budget_exceeded`) into actionable errors.
+
+## 4. Parameter Adaptation
+
+| Parameter | GPT-4o / 4.1 | GPT-5 … 5.5 | GPT-5.6 | GPT-6 / 6.1 / 6.2 |
 |---|---|---|---|---|
-| `max_tokens` | Supported | Use `max_completion_tokens` | Use `max_completion_tokens` | Use `max_completion_tokens` |
-| `temperature` | Supported | Supported | **Not supported** (remove it) | **Not supported** (remove it) |
-| `top_p` | Supported | Supported | **Not supported** (remove it) | **Not supported** (remove it) |
-| `reasoning_effort` | N/A | N/A | See below | Supported |
-| System role | `"system"` | `"system"` | `"developer"` | `"developer"` |
+| Output limit | `max_tokens` | `max_completion_tokens` (Chat), `max_output_tokens` (Responses) | same | same |
+| `temperature`, `top_p`, `logprobs` | Yes | No | No | **Conflict** (omit) |
+| `reasoning.context` | n/a | 5.4, 5.5 | default `all_turns` | default `all_turns` |
+| Tools on Chat Completions | Yes | Yes | effort omitted or `none` | **Breaking** (section 5) |
 
-**Parameter adaptation pattern:**
+### `reasoning_effort` by model ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning))
 
-```python
-def adapt_params(model_name: str, params: dict) -> dict:
-    """Adapt parameters for the target model."""
-    adapted = params.copy()
+| Model | Values | Default |
+|---|---|---|
+| `gpt-5`, `-mini`, `-nano` | `minimal`, `low`, `medium`, `high` | not stated |
+| `gpt-5-pro` | `high` only | `high` |
+| `gpt-5.1`, `gpt-5.1-codex(-mini)`, `gpt-5.2` | `none`, `low`, `medium`, `high` | `gpt-5.1`: `none` |
+| `gpt-5.1-codex-max`, `gpt-5.4*`, `gpt-5.5` | `none` … `xhigh` | `gpt-5.5`: `medium` (OpenAI) |
+| `gpt-5.6-*`, `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-terra` | `none` … `max` | 5.6, 6-sol, 6-luna: `medium` |
+| `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-*` | `low` … `max`, **no `none`** | 6.1-sol: `medium`; others not stated (OpenAI: start 6.2 at `medium`) |
+| `gpt-chat-latest` | fixed, can't be set | — |
 
-    # max_tokens → max_completion_tokens for v1 models
-    if model_name in V1_MODELS and "max_tokens" in adapted:
-        adapted["max_completion_tokens"] = adapted.pop("max_tokens")
+- `max` "works only with GPT-6 or GPT-5.6 models and the Responses API". `minimal` "doesn't work with gpt-5.1 or greater".
+- The page names "GPT-6" for `xhigh`/`max` without listing 6.1 and 6.2 separately: verify on your deployment.
+- "Treat reasoning_effort as a tuning knob rather than the first thing you reach for when quality drops": state goal, constraints and output contract first.
 
-    # Reasoning models don't support temperature/top_p
-    if model_name in REASONING_MODELS or model_name in O_SERIES_MODELS:
-        adapted.pop("temperature", None)
-        adapted.pop("top_p", None)
+### Other controls and budgets
 
-    return adapted
-```
+- `reasoning.context` (`auto` / `current_turn` / `all_turns`): default `all_turns` on 5.6 and 6 → "expect higher token consumption on multi-turn conversations even when your code doesn't change". Set `current_turn` to keep earlier behavior.
+- `reasoning.mode` (`standard`/`pro`): Responses only; documented for gpt-5.6, GPT-6 support unconfirmed (in-page conflict).
+- `phase` (`commentary`/`final_answer`): recommended for gpt-5.4/5.5 on Responses.
+- GPT-6.2: `prompt_cache_options.ttl` (`"30m"` default, `"12h"` opt-in on Standard) replaces `prompt_cache_retention`; output is more concise, revisit "be concise" instructions.
+- Context: GPT-5.5+ 1,050,000 tokens (922,000 input, 128,000 output). Reserve ≥ 25,000 tokens for reasoning + output and check `status: incomplete`.
+- Roles: `developer` works like `system`; never send both in one request.
 
-### 4. Reasoning Effort
+> **📝 Note — sampling parameters on GPT-6 conflict:** the GPT-6 feature table marks `temperature`/`top_p`/`logprobs` supported; the same page's "Unsupported parameters" section says only GPT-6 Astra supports them; OpenAI's GPT-6.2 guide says omit them. This repo omits them on every reasoning model.
 
-| Model | Type | `reasoning_effort` levels | Default |
-|---|---|---|---|
-| GPT-4.1 / 4.1-mini / 4.1-nano | Standard | N/A (no reasoning) | — |
-| GPT-5 / 5-mini / 5-nano | Reasoning | `minimal`, `low`, `medium`, `high` | `medium` |
-| GPT-5.1 | Reasoning | `none`, `low`, `medium`, `high` | `none` |
-| GPT-5.2 / 5.3-codex / 5.4 / 5.4-pro | Reasoning | `none`, `low`, `medium`, `high` | `none` |
-| GPT-5.4-mini / 5.4-nano | Reasoning | `none`, `low`, `medium`, `high` | `none` |
-| o-series (o1, o3, o4-mini) | Reasoning | `low`, `medium`, `high` | `medium` |
+## 5. ⚠️ Breaking: Tools on Chat Completions
 
-> **Important:** `reasoning_effort="none"` is only supported from GPT-5.1 onwards (GPT-5.1 and GPT-5.2). GPT-5, GPT-5-mini, and GPT-5-nano minimum is `"minimal"`, which still incurs reasoning tokens and added latency.
+"For the GPT-6 models, the request fails even when you don't send reasoning_effort, because these models don't default to none. Sending tools is enough to trigger the error."
 
-### 5. System Role for Reasoning Models
+| Model | Chat Completions with `tools` |
+|---|---|
+| `gpt-5.6-*` | Works with effort omitted or `none` |
+| `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-terra` | Only with `reasoning_effort: "none"` |
+| `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra`, `gpt-6.2-sol` | **Always fails** |
 
-GPT-5.x and o-series models use `"developer"` instead of `"system"` for the system message role:
+Fix: send tool calls to the Responses API ("the only way to use function tools" for the last row). `call_model()` does this automatically. The models page lists gpt-6-astra tools without "(Responses API only)": follow the stricter rule.
 
-```python
-# GPT-4o / GPT-4.1
-messages = [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user", "content": query},
-]
+## 6. Chat Completions → Responses API
 
-# GPT-5.x / o-series
-messages = [
-    {"role": "developer", "content": "You are a helpful assistant."},
-    {"role": "user", "content": query},
-]
-```
+Chat Completions remains supported; Responses is the recommended newer API. Detail: [`docs/responses-api-migration.md`](../../../docs/responses-api-migration.md). Agent-assisted option: [Azure OpenAI To Responses Agent Skill](https://github.com/Azure-Samples/azure-openai-to-responses).
 
-**Automatic role adaptation pattern:**
-
-```python
-def uses_developer_role(model_name: str) -> bool:
-    return model_name in REASONING_MODELS or model_name in O_SERIES_MODELS
-
-# In your calling code:
-if uses_developer_role(model_name):
-    messages = [
-        {**m, "role": "developer"} if m.get("role") == "system" else m
-        for m in messages
-    ]
-```
-
-### 6. Client Factory Pattern
-
-Use a factory function to create the right client for any model:
+| Chat Completions | Responses |
+|---|---|
+| `messages` | `input` |
+| `max_tokens` / `max_completion_tokens` | `max_output_tokens` |
+| `response_format` | `text.format` |
+| `reasoning_effort` | `reasoning={"effort": ...}` |
+| `choices[0].message.content` | `output_text` |
+| role `tool` messages | `function_call_output` items (by `call_id`) |
+| `seed` | remove |
+| `text` / `image_url` parts | `input_text` / `input_image` |
 
 ```python
-from openai import AzureOpenAI, OpenAI
-
-def create_client(model_name: str, endpoint: str, api_key: str = None) -> AzureOpenAI | OpenAI:
-    """Create the appropriate client for a given model."""
-    if model_name in V1_MODELS:
-        base_url = endpoint.rstrip("/") + "/openai/v1"
-        return OpenAI(base_url=base_url, api_key=api_key or token_provider())
-    else:
-        return AzureOpenAI(
-            azure_endpoint=endpoint,
-            azure_ad_token_provider=token_provider,
-            api_version="2024-12-01-preview",
-        )
+response = client.responses.create(model="gpt-6.2-sol", input=messages, tools=[{
+    "type": "function", "name": "get_weather", "description": "Get weather",
+    "parameters": {"type": "object", "properties": {"location": {"type": "string"}},
+                   "required": ["location"]}}])
+outputs = [{"type": "function_call_output", "call_id": i.call_id, "output": run_tool(i)}
+           for i in response.output if i.type == "function_call"]
+final = client.responses.create(model="gpt-6.2-sol",
+                                previous_response_id=response.id, input=outputs)
+print(final.output_text)
 ```
 
-### Error Handling
+- Pass reasoning items back with `previous_response_id`, or replay all output items; with `store=false`, `encrypted_content` is returned by default.
+- GPT-6.2 appends top-level `instructions` after `input`: put stable instructions in a `developer` message at the start of `input`.
+- Hosted-agent optimization (Agent Optimizer) requires the Responses protocol.
 
-`call_model()` provides actionable error messages for common failures:
+## 7. Model Router as a Target
+
+Instead of pinning one model: deploy `model-router` version **2025-11-18** (GA, retires 2027-05-20; "Model router itself isn't retiring") or call **Auto** with `model="auto"` (preview, no deployment, always Global Standard). Detail: [`docs/model-router.md`](../../../docs/model-router.md).
 
 ```python
-from src.clients import call_model, create_client
-
-client = create_client("gpt-5.1")
-try:
-    response = call_model(client, "gpt-5.1", messages)
-except RuntimeError as e:
-    # Raises descriptive errors:
-    # - "Deployment 'gpt-5.1' not found. Check your deployment name..."
-    # - "Authentication failed. Run 'az login' for Entra ID auth..."
-    print(f"Migration issue: {e}")
+client = create_client("auto")   # uses FOUNDRY_RESOURCE_ENDPOINT if AZURE_OPENAI_ENDPOINT is unset
+resp = call_model(client, "auto", messages, routing_config={"mode": "cost"})
 ```
 
-## Repository Resources
+- Pool of 45 models as of 2026-11-18; new models join without a version change. **gpt-6.2 isn't in the pool.**
+- Modes: Balanced (default), Quality, Cost. Subset via `properties.routing.models` (at least two models; new models not added automatically).
+- Per-request `routing_config` (preview) needs the header `Foundry-Features: ModelRouterControls=V1Preview`, otherwise it's ignored.
+- The router drops unsupported optional parameters (for example `temperature` on a reasoning model) unless `routing_config.require_parameters` is set.
+- Limits: smallest context window in the pool/subset; routing on text only, no audio; not in Azure Government. Log `response.model` on every call.
+- Responses API with the router: Learn says "natively", the Ignite 2026 post says preview → status unconfirmed.
+- Pin a model instead when you need reproducible behavior, GPT-6.2, audio, data-zone processing with Auto, or parameters the router may drop.
 
-This repo provides reusable modules under `src/`:
+## Steps for an Upgrade
 
-- `src/config.py` — Model family helpers (`is_v1()`, `is_reasoning()`, `is_o_series()`, `uses_developer_role()`), environment config
-- `src/clients.py` — Client factory (`create_client()`), parameter-adapting `call_model()` with automatic role adaptation
-- `src/evaluate/` — Full evaluation framework for comparing models (see `aoai-migration-evaluation` skill)
-
-**Deep-dive documentation** (always check these for the latest dates and guidance):
-
-- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) — authoritative retirement dates and planning matrix
-- [`docs/migration-paths.md`](../../../docs/migration-paths.md) — detailed migration paths with decision trees
-- [`docs/api-changes-by-model.md`](../../../docs/api-changes-by-model.md) — comprehensive API changes reference
-- [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) — evaluation methodology and setup
-- [`samples/rag_pipeline/`](../../../samples/rag_pipeline/) — working end-to-end migration example
-
-> **💡 Tip:** This skill provides quick guidance for common migration tasks. For the latest model dates, detailed walkthroughs, and working code samples, always check the repo documentation above — it is updated more frequently than this skill.
-
-## Steps for a Migration
-
-1. **Identify your target model** using the migration paths table above — consider the tier-down strategy (GPT-5.4-mini/nano) for best cost-quality tradeoff.
-2. **Update client initialization** — switch from `AzureOpenAI` to `OpenAI` for v1 models.
-3. **Adapt parameters** — replace `max_tokens` with `max_completion_tokens`, remove `temperature`/`top_p` for reasoning models.
-4. **Update system message role** — use `"developer"` for GPT-5.x and o-series models.
-5. **Set `reasoning_effort`** if using a reasoning model — GPT-5.4-mini supports `"none"` for zero reasoning overhead; start with `"low"` for cost-sensitive workloads.
-6. **Run evaluations** to validate the new model matches or exceeds the old model's quality (see `aoai-migration-evaluation` skill).
-7. **Deploy progressively** — canary rollout for high-traffic workloads.
-
-### Validate After Migration
-
-After updating your code, verify output quality hasn't regressed:
-
-```python
-from src.evaluate.core import MigrationEvaluator
-
-evaluator = MigrationEvaluator(
-    source_model="gpt-4o",
-    target_model="gpt-5.1",
-    test_cases="data/golden_rag.jsonl",  # 54 pre-built test cases in data/
-    metrics=["coherence", "relevance", "groundedness"],
-)
-report = evaluator.run()
-report.print_report()
-```
-
-See the **aoai-migration-evaluation** skill for full evaluation guidance, including custom evaluators and PII redaction for production data.
+1. Pick the target (section 1) and check its runway in `docs/retirement-timeline.md`.
+2. Switch to the v1 `OpenAI` client with Entra (section 2); remove retired SDKs.
+3. Adapt parameters per model (section 4); start `reasoning_effort` low (`none` for GPT-4.x → Luna, `medium`/`low` for GPT-6.2).
+4. Move tool calls to the Responses API where required (sections 5–6), or let `call_model()` route.
+5. Re-baseline token usage (`reasoning.context`, reasoning tokens) and re-test structured outputs.
+6. Evaluate current vs candidate on the same golden dataset and judge (`aoai-migration-evaluation`).
+7. Roll out progressively (`aoai-migration-plan`).
 
 ## Must Not
 
-- Hard-code model names deep in application code. Use config/environment variables.
-- Use `temperature` or `top_p` with reasoning models (GPT-5.x, o-series) — they are not supported.
-- Assume GPT-4.1 family is still available for new deployments — it was deprecated April 14, 2026.
-- Use `max_tokens` with v1 API models — use `max_completion_tokens` instead.
-- Skip evaluation before deploying a new model in production.
-- Assume `reasoning_effort="none"` works on GPT-5/GPT-5-mini — only GPT-5.1+ supports it.
-- Use `AzureOpenAI` client with v1 models — use `OpenAI` client with `base_url` pointing to `/openai/v1/`.
-- Use `"system"` role with reasoning models — use `"developer"` role instead.
+- Target a model whose retirement date has passed, or assume a newer version has a longer runway (gpt-6.1-terra retires before gpt-6.1-sol).
+- Send tools on Chat Completions to gpt-6-astra, gpt-6.1-sol or gpt-6.2; or to gpt-6-sol / gpt-6-luna / gpt-6.1-terra without `none`.
+- Send `reasoning_effort: "none"` to gpt-6-astra, gpt-6.1-sol, gpt-6.2; `minimal` to gpt-5.1+; `max` on Chat Completions.
+- Send `temperature` / `top_p` / `logprobs` to reasoning models, or `max_tokens` to v1 reasoning models.
+- Send a `system` and a `developer` message in the same request.
+- Pass a token string as `api_key` (it expires); pass the provider.
+- Use `azure-ai-inference`, the Assistants API or stored completions.
+- Hard-code model names deep in code; use config and `MODEL_REGISTRY`.
+- Ship without evaluation.
 
-## Structured Outputs & Responses API
+## Repository Resources
 
-### Structured Outputs
-
-If your application uses `response_format` for JSON output, it works across model generations:
-
-| Feature | GPT-4o | GPT-4.1 | GPT-5+ |
-|---------|--------|---------|--------|
-| `{ "type": "json_object" }` | Supported | Supported | Supported |
-| `{ "type": "json_schema", ... }` | Supported (2024-08-06+) | Supported | Supported |
-| Strict mode | Supported | Supported | Supported |
-
-Test your JSON schemas against the new model — different models may interpret schema constraints differently.
-
-### Responses API
-
-Azure OpenAI now supports the **Responses API** alongside Chat Completions. It offers built-in tool use, file search, and web search. Existing Chat Completions code continues to work. See the [Responses API docs](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/responses).
+- `src/config.py`: `MODEL_REGISTRY`, `get_model_info()`, `needs_responses_api()`, `load_config()`
+- `src/clients.py`: `create_client()`, `call_model()`, `build_responses_kwargs()`
+- [`docs/migration-paths.md`](../../../docs/migration-paths.md) · [`docs/api-changes-by-model.md`](../../../docs/api-changes-by-model.md) · [`docs/responses-api-migration.md`](../../../docs/responses-api-migration.md) · [`docs/model-router.md`](../../../docs/model-router.md) · [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) · [`samples/rag_pipeline/`](../../../samples/rag_pipeline/)
 
 ## References
 
-- [Azure OpenAI Model Retirements](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements) — authoritative retirement dates
-- [Azure OpenAI Models Overview](https://learn.microsoft.com/azure/ai-services/openai/concepts/models) — model capabilities & availability
-- [GPT-5 vs GPT-4.1: Choosing the Right Model](https://learn.microsoft.com/azure/ai-services/openai/concepts/gpt-5-vs-gpt-41)
-- [Responses API](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/responses) — new API surface
-- [Azure OpenAI SDKs](https://learn.microsoft.com/azure/ai-foundry/openai/supported-languages) — all supported languages
-- [What's New in Azure OpenAI](https://learn.microsoft.com/azure/ai-foundry/openai/whats-new) — latest changes
+- [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) · [v1 API lifecycle](https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle) · [Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses) · [Chat Completions → Responses](https://learn.microsoft.com/azure/developer/ai/how-to/azure-openai-to-responses)
+- [Foundry Models sold directly by Azure](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) · [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) · [Model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration)
+- [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Navigate from classic](https://learn.microsoft.com/azure/foundry/how-to/navigate-from-classic) · [Supported languages](https://learn.microsoft.com/azure/foundry/openai/supported-languages)
+- [OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model) · [OpenAI: GPT-4.x → GPT-6 Luna](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna)

@@ -1,317 +1,271 @@
 ---
 name: aoai-model-lifecycle
 description: >
-  Plan and manage the Azure OpenAI model upgrade lifecycle.
-  Covers retirement timelines, deployment inventory, update policies,
-  operational checklists, and mid-to-long term migration planning.
-  USE FOR: retirement date, model lifecycle, deprecation, model retirement,
-  when does model retire, deployment inventory, update policy, auto-upgrade,
-  migration planning, model governance, notification setup, Azure Service Health,
-  fine-tuned model retirement, embedding model retirement, model-router.
-  DO NOT USE FOR: code-level API migration (use aoai-model-migration),
-  evaluation or A/B testing (use aoai-migration-evaluation).
+  Plan and govern the Azure OpenAI / Foundry model lifecycle: current retirement
+  dates (GPT-4o, GPT-4.1, GPT-5.x, GPT-6.x, o-series, chat, embeddings, realtime,
+  model router, Decision-1), the 18-month policy, update policies and
+  auto-upgrade, inventory, notifications, model router Auto as a lifecycle option,
+  FinOps budget controls, upgrade cadence.
+  USE FOR: retirement date, when does model retire, model lifecycle, deprecation,
+  deprecated vs retired, 410 Gone, lifecycleStatus, deployment inventory,
+  update policy, versionUpgradeOption, auto-upgrade, o-series retirement,
+  gpt-6.2 retirement, gpt-chat-latest snapshot, fine-tuned or embedding retirement,
+  model-router version, model router Auto, Azure Service Health, cost controls,
+  budget 429, model governance.
+  DO NOT USE FOR: code-level API changes or Responses migration (use
+  aoai-model-migration), evaluation, rubric or judge setup (use
+  aoai-migration-evaluation), phased rollout plans (use aoai-migration-plan).
 ---
 
-# Azure OpenAI Model Lifecycle Management Skill
+# Azure OpenAI Model Lifecycle Skill
 
-> **⚠️ Retirement dates and model availability change frequently.** Always verify against the **[official Azure OpenAI Model Retirements page](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements)**.
-> See also: **[What's New in Azure OpenAI](https://learn.microsoft.com/azure/ai-foundry/openai/whats-new)**.
+> Last verified: December 2026
+
+> **⚠️ Important:** The authoritative sources are the [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) (2026-11-18, footer 2026-11-24), the [deprecations and retirements policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) (2026-07-24) and the [retired models list](https://learn.microsoft.com/azure/foundry/openai/concepts/retired-models) (2026-07-27). The tables below mirror [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md); re-check the schedule before any plan. Dates are `YYYY-MM-DD`, public cloud.
 
 ## Purpose
 
-Help teams plan, track, and execute Azure OpenAI model upgrades proactively. Covers retirement timelines, deployment governance, update policies, and the operational checklist to follow when a model retirement is announced.
+Help teams know what retires when, keep an inventory, pick update policies, get notified, and plan upgrades on a cadence instead of under deadline pressure. Covers any model family, plus model router and cost guardrails.
 
 ## When to Use
 
-- Checking current Azure OpenAI model retirement dates
-- Planning a model migration timeline
-- Setting up alerts and inventory for model retirements
-- Choosing the right deployment update policy
-- Running through the operational migration checklist
-- Handling fine-tuned models, embedding models, or multi-region deployments
+- Checking a retirement date, replacement or lifecycle stage
+- Interpreting `Deprecated`, `Legacy`, `410 Gone` or the Models API `lifecycleStatus`
+- Choosing `versionUpgradeOption`, handling Provisioned deployments
+- Building a deployment inventory and Service Health alerts
+- Deciding whether model router (or Auto) reduces upgrade churn
+- Putting budget guardrails around an upgrade
 
-## Model Lifecycle Timeline
+## Retirement Dates
 
-```
-Model Launch (GA)
-    │
-    ├── 12 months ──► Deprecation (no new customers)
-    │
-    ├── up to 18 months ──► Retirement (existing customers)
-    │                        └─ Standard deployments auto-upgrade ~3 weeks before retirement
-    │                        └─ Provisioned / Global Standard may get extended timelines
-    │
-    └── Replacement model N+1 available for side-by-side comparison
-         └─ Customers get 60 days to try new GA model before auto-upgrades begin
-```
+### GPT-4o and GPT-4.1
 
-**Preview models** follow an accelerated timeline: 90-120 day "not sooner than" retirement with 30 days' notice.
-
-## Current Retirement Dates (as of April 2026)
-
-> These are "not sooner than" dates — they can be extended but not shortened.
-> 📌 **Note:** ChatGPT (consumer) and Azure Foundry (enterprise) have **independent** retirement schedules.
-
-### GPT Series
-
-| Model | GA Version | Status | Retirement (not before) | Replacement |
+| Model | Version | Lifecycle | Retirement | Replacement |
 |---|---|---|---|---|
-| `gpt-4o` | 2024-08-06 | Standard: **Retired** / Others: Active | Standard: 2026-03-31 ✅ / Provisioned+Global+DataZone: 2026-10-01 | `gpt-5.1` |
-| `gpt-4o-mini` | 2024-07-18 | Standard: **Retired** / Others: Active | Standard: 2026-03-31 ✅ / Provisioned+Global+DataZone: 2026-10-01 | `gpt-4.1-mini` |
-| `gpt-4.1` | 2025-04-14 | **Deprecated** (no new customers) | 2026-10-14 | `gpt-5` |
-| `gpt-4.1-mini` | 2025-04-14 | **Deprecated** (no new customers) | 2026-10-14 | `gpt-5-mini` |
-| `gpt-4.1-nano` | 2025-04-14 | **Deprecated** (no new customers) | 2026-10-14 | `gpt-5-nano` |
-| `gpt-5` | 2025-08-07 | Active | 2027-02-06 | — |
-| `gpt-5-mini` | 2025-08-07 | Active | 2027-02-06 | — |
-| `gpt-5.1` | 2025-11-13 | Active | 2027-05-15 | — |
-| `gpt-5.2` | 2025-12-11 | Active | ~2027-05-12 | — |
-| `gpt-5.3-codex` | 2026-02-24 | Active | 2027-08-25 | — |
-| `gpt-5.4` | 2026-03-05 | Active | 2027-09-05 | — |
-| `gpt-5.4-pro` | 2026-03-05 | Active | 2027-09-05 | — |
-| `gpt-5.4-mini` | 2026-03-17 | Active | 2027-09-17 | — |
-| `gpt-5.4-nano` | 2026-03-17 | Active | 2027-09-17 | — |
+| `gpt-4o` | 2024-05-13 | Deprecated | **2027-01-14** | `gpt-5.1` (2025-11-13) |
+| `gpt-4o` | 2024-08-06 | Deprecated | 2027-04-14 ³ | `gpt-5.1` |
+| `gpt-4o` | 2024-11-20 | Legacy | 2027-04-14 ³ | `gpt-5.1` |
+| `gpt-4o-mini` | 2024-07-18 | Deprecated | 2027-04-14 ³ | — (none listed) |
+| `gpt-4.1` | 2025-04-14 | Deprecated | **2027-04-14** | — (none listed) |
+| `gpt-4.1-mini` | 2025-04-14 | Deprecated | 2027-04-14 ³ | — (none listed) |
+| `gpt-4.1-nano` | 2025-04-14 | Deprecated | 2027-04-14 | — (none listed) |
 
-### o-Series (Reasoning)
+- gpt-4o 2024-05-13: auto-upgrade to gpt-5.1 on Global Standard and Data Zone Standard; "Provisioned deployments aren't automatically upgraded"; Regional Standard already retired 2026-03-31.
+- ³ Footnote 3: 2027-04-14 "applies to all active customer-facing base-model inference offers" of those versions; gpt-4.1 and gpt-4.1-nano carry no footnote.
+- Earlier docs said **2026-10-14** for GPT-4.1; the schedule now says 2027-04-14. No official page explains the change.
+- `o1-mini` (2024-09-12) is still listed as available on the models page but is in neither the schedule nor the retired list: lifecycle **not documented**.
 
-| Model | GA Version | Retirement (not before) | Replacement |
+### GPT-5.x
+
+| Model | Version | Lifecycle | Retirement |
 |---|---|---|---|
-| `o1` | 2024-12-17 | 2026-07-15 | `o3` |
-| `o1-pro` | 2025-03-19 | 2026-09-18 | `o3-pro` |
-| `o3-mini` | 2025-01-31 | 2026-08-02 | `o4-mini` |
-| `o3` | 2025-04-16 | 2026-10-16 | — |
-| `o3-pro` | 2025-06-10 | 2026-12-10 | — |
-| `o3-deep-research` | 2025-06-26 | 2026-12-26 | — |
-| `o4-mini` | 2025-04-16 | 2026-10-16 | — |
+| `gpt-5`, `gpt-5-nano` | 2025-08-07 | GA | 2027-02-09 |
+| `gpt-5-mini` | 2025-08-07 | GA | 2027-07-13 |
+| `gpt-5-codex` | 2025-09-15 | GA | 2027-03-17 |
+| `gpt-5-pro` | 2025-10-06 | GA | 2027-04-07 |
+| `gpt-5.1` | 2025-11-13 | GA | 2027-07-13 |
+| `gpt-5.1-codex`, `gpt-5.1-codex-mini` | 2025-11-13 | GA | 2027-05-15 |
+| `gpt-5.1-codex-max` | 2025-12-04 | GA | 2027-05-18 |
+| `gpt-5.2` | 2025-12-11 | GA | 2027-06-08 |
+| `gpt-5.2-codex` | 2026-01-14 | GA | 2027-07-13 |
+| `gpt-5.3-codex` | 2026-02-24 | GA | 2027-08-24 |
+| `gpt-5.4` | 2026-03-05 | GA | 2027-09-02 |
+| `gpt-5.4-pro` | 2026-03-05 | GA | 2027-09-07 |
+| `gpt-5.4-mini`, `gpt-5.4-nano` | 2026-03-17 | GA | 2027-09-21 |
+| `gpt-5.5` | 2026-04-24 | GA | 2027-10-26 |
+| `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` | 2026-07-09 | GA | 2028-01-11 |
 
-### Other
+No replacement is listed for these. gpt-5.6 version conflict: schedule, models page and Responses how-to say 2026-07-09; the reasoning feature table says 2026-06-25.
 
-| Model | GA Version | Retirement (not before) | Notes |
+### GPT-6.x
+
+| Model | Version | Lifecycle | Retirement |
 |---|---|---|---|
-| `model-router` | 2025-11-18 | 2027-05-20 | Auto-routes requests to optimal model |
-| `codex-mini` | 2025-05-16 | 2026-11-15 | Lightweight code generation |
+| `gpt-6-astra` | 2026-09-03 | GA | 2028-01-11 |
+| `gpt-6-sol`, `gpt-6-luna` | 2026-09-22 | GA | 2028-03-11 |
+| `gpt-6.1-sol` | 2026-09-29 | GA | 2028-03-11 |
+| `gpt-6.1-terra` | 2026-10-26 | GA | **2027-10-26** |
+| `gpt-6.2-astra`, `gpt-6.2-sol` | 2026-11-17 | GA ([announcement](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-2-astra-and-gpt-6-2-sol-now-generally-available-in-microsoft-foundry/4574122)) | **Not listed in the schedule** |
 
-> Always verify against the [official retirements page](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements).
+> **⚠️ Important:** gpt-6.1-terra has a 12-month window and retires before gpt-6.1-sol. Don't assume a newer version number means a longer runway.
 
-### Deployment Type Timelines
+### Chat models
 
-| Deployment Type | GPT-4o (05-13, 08-06) | GPT-4o (11-20) | GPT-4o-mini |
+| Model | Version(s) | Retired | Replacement |
 |---|---|---|---|
-| **Standard** | **Retired** 2026-03-31 ✅ | 2026-10-01 | **Retired** 2026-03-31 ✅ |
-| **Provisioned / Global / DataZone** | 2026-10-01 | 2026-10-01 | 2026-10-01 |
+| `gpt-5-chat` | 2025-08-07, 2025-10-03 | 2026-06-29 | `gpt-chat-latest` |
+| `gpt-5.1-chat` | 2025-11-13 | 2026-06-29 | `gpt-chat-latest` |
+| `gpt-5.2-chat` | 2025-12-11, 2026-02-10 | 2026-06-29 | `gpt-chat-latest` |
+| `gpt-5.3-chat` | 2026-03-03 | 2026-06-29 | `gpt-chat-latest` |
 
-> **⚠️ GPT-4.1 family deprecated (April 14, 2026):** No new customers can create GPT-4.1, GPT-4.1-mini, or GPT-4.1-nano deployments. Existing deployments continue until retirement on 2026-10-14. Plan migration to GPT-5 family — or better yet, use the **tier-down strategy**: target GPT-5.4-mini (replaces 4.1) and GPT-5.4-nano (replaces 4.1-mini) for better quality at lower cost. See `docs/migration-paths.md` for details.
+gpt-5.1-chat conflict: the retired list shows it retired, the reasoning page still lists it; treat it as retired.
 
-> **📋 Pre-upgrade checklist:** See `docs/migration-paths.md` for a detailed GPT-4o → GPT-5.1 verification checklist covering client type, parameter names, role changes, and reasoning effort configuration.
+`gpt-chat-latest` is **Preview** with short-lived snapshots:
 
-## Key Terminology
-
-| Term | Meaning |
-|---|---|
-| **Deprecation** | Model no longer available to *new* customers. Existing deployments keep working. |
-| **Retirement** | Model removed entirely. All deployments return errors. |
-| **Auto-update to default** | Deployment auto-moves to latest default version when published. |
-| **Upgrade when expired** | Deployment auto-upgrades only when its version reaches retirement. |
-| **No Auto Upgrade** | Deployment **stops working** at retirement — manual migration required. |
-
-## Deployment Update Policies
-
-| Policy | Best For | Risk |
+| Snapshot | Lifecycle | Retirement |
 |---|---|---|
-| **Auto-update to default** | Dev/test, non-critical workloads | May introduce unexpected behavior |
-| **Upgrade when expired** | Production with moderate change tolerance | Forced upgrade at end of life |
-| **No Auto Upgrade** | Regulated workloads with strict change control | **Deployment breaks if you miss the deadline** |
+| 2026-05-05 | Preview | 2026-11-17 (past) |
+| 2026-05-28 | Preview | 2026-12-08 (past) |
+| 2026-06-24 | Preview | 2026-11-17 (past) |
+| 2026-08-06 | Preview | 2027-01-12 |
+| 2026-10-07 | Preview | 2027-02-02 |
 
-> **Recommendation for production:** Use "Upgrade when expired" as a safety net, but always plan to migrate proactively before retirement.
+(2026-06-24 conflict: the September 2026 Foundry update said 2026-09-24; both dates are past.)
 
-## Operational Checklist
+### o-series and codex-mini
 
-Follow this when a model retirement is announced:
+| Model | Version | Lifecycle (as shown) | Retirement | Replacement |
+|---|---|---|---|---|
+| `o1`, `o1-pro`, `o3`, `o3-pro`, `o3-deep-research` | various | Deprecated | 2026-11-19 | `gpt-5.6-sol` ⁴ |
+| `o3-mini`, `o4-mini` | various (`o4-mini` 2025-04-16) | Deprecated | 2026-11-19 | `gpt-5.6-terra` ⁴ |
+| `codex-mini` | 2025-05-16 | Deprecated | 2026-11-17 | — (none listed) |
 
-- [ ] **Verify notification** — confirm retirement date and replacement model from the [official page](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements)
-- [ ] **Inventory impact** — identify all deployments using the retiring model across all subscriptions/regions
-- [ ] **Deploy replacement** — create new deployment with the successor model in test environment
-- [ ] **Run evaluations** — execute golden dataset against new model; compare results (use `aoai-migration-evaluation` skill)
-- [ ] **Adjust prompts** — tune system prompts, parameters, and model-specific logic
-- [ ] **Update API version** — if the new model requires a newer API version, test independently
-- [ ] **Canary rollout** — route small percentage of production traffic to new model
-- [ ] **Monitor** — watch error rates, latency, user feedback, quality metrics
-- [ ] **Full rollout** — migrate remaining traffic
-- [ ] **Clean up** — delete old deployments, update IaC templates, close migration ticket
-- [ ] **Retrospective** — document lessons learned; update evaluation datasets
+> **⚠️ Important — retirement not confirmed:** the dates have passed, so don't target these models. Whether the retirement took effect is **not documented**: the schedule still says "Deprecated", the retired list (last updated 2026-07-28) doesn't include them, the reasoning and models pages still list them, and the model router models page says o4-mini "Retires November 19, 2026, and leaves the pool then".
 
-## Set Up Notifications
+⁴ gpt-5.6 "isn't offered for Batch or Regional Standard deployments"; gpt-5.6-sol has limited Global Provisioned coverage. Suggested starting points ("aren't tested equivalents"): Global/US DZ Batch → `gpt-5.4` / `gpt-5.4-mini`; EU DZ Batch → `gpt-4.1` / `gpt-4.1-mini` (retire 2027-04-14); Regional Standard → `gpt-5.1`; Provisioned → check regional availability.
 
-Azure notifies via **Azure Service Health** and **email to subscription owners**.
+### Embeddings, realtime and audio
 
-1. Go to **Azure Service Health > Health Alerts**
-2. Service: `Azure OpenAI Service`
-3. Event types: `Health advisories`
-4. Create an **Action Group** with email + SMS for your on-call team
+| Model | Version | Lifecycle | Retirement | Replacement |
+|---|---|---|---|---|
+| `text-embedding-3-large` | 1 | GA | 2028-02-09 | — |
+| `text-embedding-3-small` | 1 | GA | 2028-02-09 | — |
+| `text-embedding-ada-002` | 1, 2 | GA | 2028-02-09 | — |
+| `gpt-realtime` | 2025-08-28 | GA | 2027-03-02 | `gpt-realtime-2.1` |
+| `gpt-realtime-1.5` | 2026-02-23 | GA | 2027-08-24 | `gpt-realtime-2.1` |
+| `gpt-realtime-2` | 2026-05-06 | Preview | 2027-01-20 | `gpt-realtime-2.1` |
+| `gpt-realtime-2.1`, `gpt-realtime-2.1-mini` | 2026-07-07 | GA (see note) | 2027-07-31 | — |
+| `gpt-realtime-mini` | 2025-10-06 | GA | 2027-04-06 | `gpt-realtime-2.1-mini` |
+| `gpt-realtime-mini` | 2025-12-15 | GA | 2027-06-15 | `gpt-realtime-2.1-mini` |
+| `gpt-realtime-translate`, `gpt-realtime-whisper` | 2026-05-06 | — | 2027-11-09 | — |
+| `gpt-audio` | 2025-08-28 | GA | 2027-03-02 | `gpt-audio-1.5` |
+| `gpt-audio-1.5` | 2026-02-23 | GA | 2027-08-24 | — |
+| `gpt-audio-mini` | 2025-10-06 | GA | 2027-04-06 | `gpt-audio-1.5` |
+| `gpt-audio-mini` | 2025-12-15 | GA | 2027-06-15 | `gpt-audio-1.5` |
 
-## Deployment Inventory
+Note: the July–August and September 2026 Foundry updates call gpt-realtime-2.1 Preview; the later schedule says GA. `text-embedding-3-large` is still the latest embedding model, and "You can't upgrade between embedding models": switching means re-embedding the corpus.
 
-Maintain a live inventory of all deployments:
+### Model router and Microsoft-Decision
 
-| Subscription | Resource Group | Resource | Deployment Name | Model | Version | Update Policy | Region |
-|---|---|---|---|---|---|---|---|
-| Prod-Sub-01 | rg-ai-prod | aoai-eastus | chat-prod | gpt-4o | 2024-08-06 | Upgrade when expired | East US |
+| Model | Version | Lifecycle | Retirement |
+|---|---|---|---|
+| `model-router` | 2025-05-19 | Preview | 2027-01-27 |
+| `model-router` | 2025-08-07 | Preview | 2027-01-27 |
+| `model-router` | 2025-11-18 | GA | 2027-05-20 |
+| `Microsoft-Decision-1` | 1 | Preview | 2027-02-04 |
 
-Automate via the **Control Plane API** or **Azure Resource Graph** queries. Review quarterly.
+The router date retires the **version**: "Model router itself isn't retiring"; new models join 2025-11-18 without a version change. Microsoft-Decision-1.1 isn't in the schedule.
 
-**Azure Resource Graph query** (run in Azure Portal → Resource Graph Explorer or `az graph query`):
+### Fine-tuned deployments
+
+| Base model | Training retirement | Deployment retirement |
+|---|---|---|
+| `gpt-4.1`, `gpt-4.1-mini` | not stated here | 2027-10-14 |
+| `gpt-4.1-nano` (2025-04-14) | No earlier than 2027-04-14 | 2028-04-13 |
+| `gpt-4o`, `gpt-4o-mini` | not stated here | 2027-10-01 |
+| `o4-mini` (2025-04-16) | **Conflict:** schedule 2027-05-19, policy 2027-04-16 | **Conflict:** schedule 2027-11-19, policy 2027-10-16 |
+
+Plan for the earlier o4-mini dates until the pages agree. Re-fine-tuning on a new base needs data prep, training and evaluation time.
+
+## Lifecycle Policy
+
+From the [policy page](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements); Ignite 2026 announced no change.
+
+| Topic | Policy |
+|---|---|
+| Stages | Preview → GA → Legacy (optional) → Deprecated → Retired. Retired: "All inference requests return 410 Gone." |
+| Deprecated | Existing customers only, per subscription; "A new subscription under the same tenant doesn't inherit access." |
+| Standard GA lifecycle (OpenAI) | **18 months**: Deprecated at 12, Retired at 18. |
+| Replacement | Declared ~90–120 days before retirement; available on Global Standard ~90 days before, provisioned regions ~30 days before. |
+| Other providers | Anthropic, DeepSeek, Fireworks, Mistral GA: 12 months; SpaceXAI Grok from 4.7: at least 6 months. |
+| Notices | ≥ 60 days (GA), ≥ 30 days (preview), by email and Azure Service Health ("Azure OpenAI Service"). |
+| Extensions | "No. Retirement dates aren't extendable." |
+| Preview models | Force-upgraded; "There's no option to remain on a retiring preview model". |
+| Models API | `lifecycleStatus: "Deprecating"` = Deprecated; `"Deprecated"` = **Retired** (no longer serves inference). |
+
+## Update Policies and Auto-Upgrade
+
+| Policy (`versionUpgradeOption`) | Behavior | Use for |
+|---|---|---|
+| `OnceNewDefaultVersionAvailable` | Upgrades when a new default ships | Dev / test / staging: see the next default early |
+| `OnceCurrentVersionExpired` | Upgrades at retirement | Production tolerant of a model change; safety net only |
+| `NoAutoUpgrade` | Never upgrades; **410 at retirement** | Strict change control, with a migration date you own |
+
+- "Provisioned deployments are NOT auto-upgraded": plan a manual migration. Priority Processing follows Standard; Batch migrates side-by-side.
+- "Auto-upgrade is only a safety net for pay-as-you-go deployments, not a migration plan." An auto-upgrade can change family (gpt-4o → gpt-5.1) and therefore parameters and behavior; it can't be rolled back to a retired version.
+
+## Inventory and Notifications
+
+```bash
+az cognitiveservices account deployment list --name YOUR_RESOURCE_NAME --resource-group YOUR_RG \
+  --query "[].{name:name, model:properties.model.name, version:properties.model.version, sku:sku.name, policy:properties.versionUpgradeOption}" -o table
+```
 
 ```kusto
 resources
 | where type == "microsoft.cognitiveservices/accounts/deployments"
-| extend deployment = properties.name,
-         model = properties.model.name,
-         version = properties.model.version,
-         updatePolicy = properties.versionUpgradeOption
-| project subscriptionId, resourceGroup, name, deployment, model, version, updatePolicy, location
+| project subscriptionId, resourceGroup, name, location,
+          model = tostring(properties.model.name), version = tostring(properties.model.version),
+          sku = tostring(sku.name), updatePolicy = tostring(properties.versionUpgradeOption)
 | order by model asc, version asc
 ```
 
-## Production Migration Strategies
+- Flag `NoAutoUpgrade`, Provisioned, Batch and Regional Standard deployments (special replacement rules), and fine-tuned deployments.
+- Include judge deployments (default judge `gpt-6-luna`, retires 2028-03-11) and Microsoft-Decision-1 (2027-02-04) in the inventory: judges retire too.
+- Azure Service Health → Health alerts → service "Azure OpenAI Service", event type Health advisories, action group to the owning team. Don't rely on subscription-owner email alone.
 
-| Strategy | Description | Best For |
-|---|---|---|
-| **Blue-green** | Deploy new model in parallel, switch all traffic after validation | Low-traffic or batch workloads |
-| **Canary / progressive rollout** | Route small % of traffic to new model; increase over days | High-traffic, latency-sensitive |
-| **In-place migration** (Provisioned only) | Update existing deployment's model version; Azure migrates over 20-30 min | Provisioned deployments, keep same endpoint |
+## Model Router as a Lifecycle Option
 
-## Planning on a ~12-Month Cadence
+A `model-router` deployment (2025-11-18, GA) or **Auto** (`model="auto"`, preview, no deployment) reduces pinning: new models join the pool under the same version, retired ones leave (o4-mini on 2026-11-19; gpt-5-chat, gpt-5.2-chat, gpt-5.3-chat earlier).
 
-Given the 12-month GA lifecycle, plan at least one major migration per year per model family:
+- Trade-off: the answering model can change **without any change on your side**. Keep a recurring evaluation of the router vs a fixed baseline (`aoai-migration-evaluation`) and log `response.model`.
+- Track the router **version** retirement (2027-05-20) like any deployment.
+- Auto always processes data as Global Standard; use a Data Zone Standard router deployment for data-zone needs. gpt-6.2 isn't in the pool.
+- A **subset** (`properties.routing.models`, ≥ 2 models) keeps behavior bounded; new models aren't added to a subset automatically, so review it at each retirement.
+- Detail: [`docs/model-router.md`](../../../docs/model-router.md).
 
-| Quarter | Activity |
+## FinOps Guardrails for Upgrades
+
+- **Foundry cost controls** (public preview) alert or block on spending or token usage per project, deployment, agent or hosted-agent session. Blocked requests return **HTTP 429** with `x-ms-budget-cause: budget_exceeded`. Pair an alert threshold with a later block threshold on the new deployment.
+- Handle that 429 differently from rate limiting: it doesn't clear with retries (reset period, budget increase or control removal). `call_model()` raises a specific error for it.
+- Spending budgets are estimates during the preview; reconcile with Azure Cost Management.
+- Re-baseline token usage after an upgrade: GPT-5.6 / GPT-6 default `reasoning.context` to `all_turns` (more billed tokens in multi-turn), and reasoning tokens add to output.
+- A deployment pricing policy took effect 2026-09-01; its Standard premiums apply only to models launched on or after that date. Never quote prices: link the [pricing page](https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/).
+
+## Cadence and Checklist
+
+With an 18-month lifecycle (12 months for gpt-6.1-terra and other providers), expect at least one upgrade per model family per year.
+
+| When | Activity |
 |---|---|
-| **Q1** | Review inventory. Check retirement dates. Identify models in last 6 months. |
-| **Q2** | Deploy successors in staging. Run evaluations. Update prompts. |
-| **Q3** | Begin canary rollout. Monitor quality metrics. |
-| **Q4** | Complete migration. Clean up. Retrospective. |
+| Continuously | Inventory, Service Health alerts, scheduled evaluation of production model (and router) |
+| Replacement declared (~90–120 days) | Deploy candidate in staging, run the same eval suite, re-tune prompts |
+| ~90 days before | Canary on Global Standard; manual plan for Provisioned / Batch / Regional Standard |
+| Before retirement | Full rollout, cleanup, retrospective |
 
-## Continuous Evaluation — Reducing Migration Costs
+Immediate priorities (as of December 2026): o-series / codex-mini (dates passed) → `gpt-5.6-sol` / `gpt-5.6-terra`; gpt-4o 2024-05-13 (2027-01-14); gpt-chat-latest 2026-08-06 (2027-01-12); gpt-5 / gpt-5-nano (2027-02-09); Microsoft-Decision-1 judges (2027-02-04); gpt-4o other versions, gpt-4o-mini, gpt-4.1 family (2027-04-14).
 
-The single biggest cost driver in model migrations is **rebuilding evaluation infrastructure from scratch** each time. Continuous evaluation eliminates this by keeping evaluation running at all times, so baselines are always fresh and candidate comparisons are instant.
-
-### How Continuous Eval Fits the Lifecycle
-
-```
-Model N in Production
-       │
-       ├── Continuous eval runs on schedule (weekly/daily)
-       │   └── Baseline scores captured and trended
-       │   └── Production traffic sampled into golden datasets
-       │   └── Drift alerts if quality degrades
-       │
-       ├── Model N+1 Announced
-       │   └── Deploy N+1 in staging
-       │   └── Run SAME eval suite against N+1 (instant comparison)
-       │   └── No need to rebuild test harness — it already exists
-       │
-       └── Migration Decision
-           └── Compare N vs N+1 pass rates
-           └── If pass → canary rollout
-           └── If fail → tune prompts, re-evaluate
-```
-
-### Implementation Approaches
-
-| Approach | SDK | Best For |
-|---|---|---|
-| **Cloud scheduled evaluation** | `azure-ai-projects>=2.0.0b1` (v2) | Production monitoring, agent evaluation, native Foundry integration |
-| **CI/CD pipeline evaluation** | `azure-ai-evaluation` (v1) | PR gates, scheduled GitHub Actions/ADO pipelines, local iteration |
-| **Both** | v1 + v2 | CI gates (v1) for speed + cloud monitoring (v2) for production |
-
-### Key Practices
-
-- **Sample production traffic** into your golden dataset monthly — keep it representative
-- **Version your golden datasets** — tie each dataset version to a model generation
-- **Set alerts** on pass-rate thresholds — don't wait for model retirement to discover issues
-- **Reuse eval definitions** across model generations — the v2 eval/run separation makes this natural
-- **Track eval scores over time** in Foundry portal — compare runs side by side across model versions
-
-> See the `aoai-migration-evaluation` skill for detailed instructions on both v1 (local SDK) and v2 (cloud Evals API) approaches, including syntax differences and code examples.
-
-### Golden Datasets for Regression Testing
-
-The repository includes **54 pre-built test cases** in `data/` covering RAG, classification, tool calling, translation, summarization, agent, and multi-turn scenarios. Use these for quick validation during model transitions:
-
-```python
-from src.evaluate.core import MigrationEvaluator
-
-evaluator = MigrationEvaluator(
-    source_model="gpt-4o",
-    target_model="gpt-5.1", 
-    test_cases="data/golden_rag.jsonl",
-)
-report = evaluator.run()
-```
-
-For production data, scrub PII first: `from src.pii import redact_jsonl_file`
-
-For domain-specific quality checks: `from src.evaluate.custom import create_judge_evaluator`
-
-### Continuous Evaluation with Stored Completions
-
-Enable `"store": true` on production API calls to capture data for ongoing quality monitoring. The stored data serves double duty: building golden datasets for the next migration AND monitoring current model quality.
-
-See `docs/building-golden-datasets.md` for framework-specific integration (LangChain, Semantic Kernel, LlamaIndex, Spring AI).
-
-## Special Considerations
-
-### Fine-Tuned Models
-- Follow a two-phase retirement: training retirement first, then deployment retirement (~1 year later)
-- Plan to re-fine-tune on the successor base model before deployment retirement
-- Budget time for data preparation, training, and evaluation
-
-### Embedding Models
-- Currently scheduled not to retire before **April 2027**
-- When they retire, you must **re-embed your entire vector store** — embeddings from different models are not compatible
-- Plan for compute/time cost of full re-indexing
-
-### Multi-Region Deployments
-- Model upgrades roll out region by region — no fixed region schedule
-- Stagger manual migrations so you can fall back to a region still on the old model during validation
-
-### API Versions (Independent Lifecycle)
-- GA API versions get 12 months of support minimum
-- Preview API versions can retire on shorter notice
-- The v1 API (`/openai/v1/...`) eliminates monthly `api-version` strings — use `api-version=latest`
-- The **Responses API** is now available alongside Chat Completions and is the recommended path for new development. See [Responses API](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/responses).
-- Don't conflate model upgrades with API upgrades — test independently
-
-### Consider `model-router`
-- **`model-router`** (GA Nov 2025) automatically routes requests to the best-suited model, reducing migration frequency.
-- Has its own retirement timeline (2027-05-20 not before).
-- See [Azure OpenAI Models Overview](https://learn.microsoft.com/azure/ai-services/openai/concepts/models) for details.
+Phased execution: `aoai-migration-plan`. Code changes: `aoai-model-migration`.
 
 ## Must Not
 
-- Treat LLM models as permanent infrastructure — they have a defined lifecycle
-- Rely solely on subscription-owner emails for retirement notifications — set up Health Alerts
-- Wait until auto-upgrade kicks in to test a replacement model
-- Mix embeddings from different model versions in the same vector store
-- Skip the cleanup step — old deployments waste quota
+- Treat models as permanent infrastructure or rely on auto-upgrade as the migration plan.
+- Leave `NoAutoUpgrade` or Provisioned deployments without a dated migration.
+- Read Models API `"Deprecated"` as "still serving".
+- Target models past their retirement date, or assume gpt-6.2 has a documented retirement date.
+- Mix embeddings from different models in one vector store.
+- Treat a router as change-free: its pool changes under the same version.
+- Quote prices or invent dates for undocumented items.
 
 ## Repository Resources
 
-> **💡 Tip:** This skill provides lifecycle planning guidance. For the latest retirement dates, model data, and migration details, always check the repo documentation — it is updated more frequently than this skill.
-
-- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) — detailed retirement timeline with planning matrix
-- [`docs/migration-paths.md`](../../../docs/migration-paths.md) — choosing your target model, decision trees
-- [`docs/getting-started.md`](../../../docs/getting-started.md) — migration checklist and setup
-- [`data/`](../../../data/) — 54 pre-built golden test cases for regression testing
-- [`README.md`](../../../README.md) — repo overview, guides table, FAQ
+- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) · [`docs/migration-paths.md`](../../../docs/migration-paths.md) · [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md) · [`docs/model-router.md`](../../../docs/model-router.md)
+- `src/config.py` (`MODEL_REGISTRY` with `retirement_date` / `replacement`), [`data/`](../../../data/) (54 golden test cases)
 
 ## References
 
-- [Azure OpenAI Model Retirements](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements) — authoritative retirement dates
-- [Model Version Upgrade Guide](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-versions)
-- [Azure OpenAI Models Overview](https://learn.microsoft.com/azure/ai-services/openai/concepts/models) — model capabilities & availability
-- [API Version Lifecycle](https://learn.microsoft.com/azure/ai-foundry/openai/api-version-lifecycle)
-- [Managing Provisioned Deployments](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/working-with-models)
-- [Responses API](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/responses) — new API surface
-- [Azure Service Health Alerts](https://learn.microsoft.com/azure/service-health/alerts-activity-log-service-notifications-portal)
-- [What's New in Azure OpenAI](https://learn.microsoft.com/azure/ai-foundry/openai/whats-new) — latest changes
-- [Azure OpenAI SDKs](https://learn.microsoft.com/azure/ai-foundry/openai/supported-languages) — all supported languages
+- [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) · [Deprecations and retirements policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) · [Retired models](https://learn.microsoft.com/azure/foundry/openai/concepts/retired-models)
+- [Model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration) · [Foundry Models sold directly by Azure](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure)
+- [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Model router models](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models)
+- [Cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls) · [Azure Service Health alerts](https://learn.microsoft.com/azure/service-health/alerts-activity-log-service-notifications-portal)
+- [What's new in Microsoft Foundry — Ignite 2026](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026)

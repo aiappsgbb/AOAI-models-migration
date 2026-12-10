@@ -77,11 +77,20 @@ def v1_base_url(endpoint: str) -> str:
     return endpoint + "/openai/v1/"
 
 
+def _key_headers(api_key: str) -> dict[str, str]:
+    # OpenAI() sends the key as "Authorization: Bearer"; Azure OpenAI and API
+    # gateways such as APIM read the "api-key" header, so we always send both.
+    return {"api-key": api_key}
+
+
 def create_client(
     model_name: str,
     endpoint: str | None = None,
     api_key: str | None = None,
     api_version: str = "2024-12-01-preview",
+    *,
+    base_url: str | None = None,
+    default_headers: dict[str, str] | None = None,
 ) -> AzureOpenAI | OpenAI:
     """
     Create the appropriate client for a given model.
@@ -91,32 +100,60 @@ def create_client(
       OpenAI with base_url ``<endpoint>/openai/v1/``
     - Default auth: Entra ID. Only uses an API key if explicitly passed.
 
+    ``model_name`` is the model (e.g. "gpt-6-luna"), not the deployment name;
+    it only selects the client type.
+
+    Gateways (e.g. APIM / AI Gateway): set ``base_url`` or
+    ``AZURE_OPENAI_BASE_URL`` to the gateway's v1 URL; it's used as-is for v1
+    models (e.g. ``https://<apim>.azure-api.net/models/``). In that mode
+    ``AZURE_OPENAI_API_KEY`` is read from the environment when ``api_key``
+    isn't passed. Whenever a key is used it's sent both as Bearer token and as
+    the ``api-key`` header.
+
     For model router Auto, ``FOUNDRY_RESOURCE_ENDPOINT`` is used when
     ``AZURE_OPENAI_ENDPOINT`` isn't set.
     """
     info = get_model_info(model_name)
+    base_url = base_url or os.getenv("AZURE_OPENAI_BASE_URL") or None
+    if base_url and api_key is None:
+        api_key = os.getenv("AZURE_OPENAI_API_KEY") or None
+    headers = dict(default_headers or {})
+    if api_key is not None:
+        headers = {**_key_headers(api_key), **headers}
+
+    if info.uses_v1 and base_url:
+        credential: str | Callable[[], str] = (
+            api_key if api_key is not None else _get_token_provider(V1_TOKEN_SCOPE)
+        )
+        return OpenAI(base_url=base_url, api_key=credential, default_headers=headers or None)
+
     endpoint = endpoint or os.getenv("AZURE_OPENAI_ENDPOINT")
     if not endpoint and info.is_router:
         endpoint = os.getenv("FOUNDRY_RESOURCE_ENDPOINT")
     if not endpoint:
-        raise ValueError("endpoint is required (or set AZURE_OPENAI_ENDPOINT)")
-
-    use_entra = api_key is None
+        raise ValueError(
+            "endpoint is required (or set AZURE_OPENAI_ENDPOINT, or AZURE_OPENAI_BASE_URL "
+            "for a gateway)"
+        )
 
     if info.uses_v1:
         # OpenAI() accepts a callable api_key and refreshes Entra tokens itself.
-        credential: str | Callable[[], str] = (
-            _get_token_provider(V1_TOKEN_SCOPE) if use_entra else api_key
+        credential = api_key if api_key is not None else _get_token_provider(V1_TOKEN_SCOPE)
+        return OpenAI(
+            base_url=v1_base_url(endpoint), api_key=credential, default_headers=headers or None
         )
-        return OpenAI(base_url=v1_base_url(endpoint), api_key=credential)
 
-    if use_entra:
+    if api_key is None:
         return AzureOpenAI(
             azure_endpoint=endpoint,
             azure_ad_token_provider=_get_token_provider(CLASSIC_TOKEN_SCOPE),
             api_version=api_version,
+            default_headers=headers or None,
         )
-    return AzureOpenAI(azure_endpoint=endpoint, api_key=api_key, api_version=api_version)
+    return AzureOpenAI(
+        azure_endpoint=endpoint, api_key=api_key, api_version=api_version,
+        default_headers=headers or None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -460,9 +497,10 @@ def call_model(
     Args:
         client: Client from ``create_client``.
         model_name: Model name used for capability lookup (e.g. "gpt-6.2-sol",
-            "model-router", "auto").
+            "model-router", "auto"). Always pass the model, not the deployment
+            name: custom deployment names (e.g. "mr-prod") aren't classified.
         messages: Chat Completions style messages.
-        deployment: Deployment name if different from ``model_name``.
+        deployment: Deployment name sent to the API if different from ``model_name``.
         tools: Function tools in Chat Completions format (converted for Responses).
         reasoning_effort: none/minimal/low/medium/high/xhigh/max; mapped to the
             closest value the model accepts.
@@ -528,7 +566,19 @@ def _raise_actionable(e: Exception, target: str, model_name: str) -> None:
             f"Model behind '{target}' is retired (410 Gone). Move to the replacement "
             f"model; see get_model_info('{model_name}').replacement."
         ) from e
-    if "DeploymentNotFound" in error_msg or "404" in error_msg:
+    body = getattr(e, "body", None)
+    detail = f"{error_msg} {json.dumps(body) if isinstance(body, (dict, list)) else body or ''}"
+    status = getattr(e, "status_code", None)
+    is_404 = status == 404 or "404" in error_msg
+    if is_404 and "DeploymentNotFound" not in detail and (
+        "OperationNotFound" in detail or "Resource not found" in detail
+    ):
+        raise RuntimeError(
+            f"Route not found (404) for '{target}': the endpoint or gateway doesn't expose "
+            f"this path. Check AZURE_OPENAI_ENDPOINT, or set AZURE_OPENAI_BASE_URL to the "
+            f"gateway's v1 URL (used as-is, e.g. https://<apim>.azure-api.net/models/)."
+        ) from e
+    if "DeploymentNotFound" in detail or is_404:
         env_var = DEPLOYMENT_ENV_VARS.get(
             get_model_info(model_name).name,
             model_name.upper().replace("-", "_").replace(".", "") + "_DEPLOYMENT",

@@ -1,9 +1,8 @@
-# Migration Execution Guide — Phased Rollout for Azure OpenAI Models
+# Migration Execution Guide — Phased Rollout for Azure OpenAI and Foundry Models
 
-> **⚠️ Important:** Model retirement dates, regional availability, and replacement targets change frequently. Before you commit to a rollout plan, verify the current state on the **[official Azure OpenAI Model Retirements page](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/model-retirements)** and confirm availability in every required region.
->
-> **Last verified:** May 2026  
-> **Audience:** Platform teams, SREs, engineering leads
+> **Last verified:** December 2026 · **Audience:** Platform teams, SREs, engineering leads
+
+> **⚠️ Important:** Model retirement dates, regional availability, and replacement targets change frequently. Before you commit to a rollout plan, verify the current state on the official **[model retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)** and confirm availability in every required region. Retirement dates "aren't extendable" ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
 
 ---
 
@@ -11,7 +10,21 @@
 
 Migrating an LLM in production is not a simple deployment. A model change can affect output quality, latency, token consumption, cost, tool behavior, and overall user experience.
 
-A phased rollout with explicit gates reduces risk. Instead of switching all traffic at once, treat model migration like any other production change: establish a baseline, validate quality, pilot safely, scale gradually, and keep rollback ready until the migration is formally approved.
+A phased rollout with explicit gates reduces risk. Instead of switching all traffic at once, treat a model upgrade like any other production change: establish a baseline, validate quality, pilot safely, scale gradually, and keep rollback ready until the upgrade is formally approved. The same plan applies whether you move from GPT-4o to GPT-5.x / GPT-6.x, between GPT-5.x and GPT-6.x versions, or from a fixed model to [model router](model-router.md).
+
+> **⚠️ Important:** Don't rely on auto-upgrade. "Auto-upgrade is only a safety net for pay-as-you-go deployments, not a migration plan", and provisioned deployments aren't auto-upgraded ([model migration guidance](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration)).
+
+The phases below map to Microsoft's six-phase process:
+
+```mermaid
+flowchart LR
+    D[Discover] --> A[Assess] --> AD[Adapt] --> V[Validate] --> R[Roll out] --> RT[Retire]
+    A -.- P1["Phase 1: Assessment"]
+    AD -.- P2["Phase 2: Testing"]
+    V -.- P3["Phase 3: Pilot / Shadow"]
+    R -.- P4["Phases 4-5: Rollout, Validation"]
+    RT -.- P6["Phase 6: Cleanup"]
+```
 
 ---
 
@@ -21,8 +34,9 @@ Before starting execution, confirm the following prerequisites are complete:
 
 - [ ] Target model selected ([migration paths](migration-paths.md))
 - [ ] Feasibility assessment completed ([migration feasibility assessment](migration-feasibility-assessment.md))
-- [ ] Code changes identified ([API changes by model](api-changes-by-model.md))
+- [ ] Code changes identified ([API changes by model](api-changes-by-model.md)), including any tool calls that must move to the Responses API ([Responses API migration](responses-api-migration.md))
 - [ ] Golden dataset prepared ([building golden datasets](building-golden-datasets.md))
+- [ ] Quality bar written down as evaluators or a [rubric](rubric-evaluation.md)
 - [ ] Baseline metrics captured on the current model
 - [ ] Rollback procedure documented
 
@@ -38,7 +52,7 @@ Before starting execution, confirm the following prerequisites are complete:
 |----------|------------|--------|
 | Confirm regional availability | Verify the target model is available in every required Azure region, deployment type, and environment. | Region-by-region availability checklist |
 | Estimate cost impact | Compare projected input, output, and reasoning token usage against the current model. Use the official **[Azure OpenAI pricing page](https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/)** for current pricing. | Cost projection and budget impact summary |
-| Inventory deployments | Identify every deployment, app, batch job, and service that still uses the source model. | Deployment inventory |
+| Inventory deployments | Identify every deployment, app, batch job, and service that still uses the source model, with its version and `versionUpgradeOption`. | Deployment inventory |
 | Identify dependencies | Review downstream systems, cached prompts, response schema consumers, rate limits, and any fine-tuned or version-pinned dependencies. | Dependency map |
 | Align stakeholders | Review scope, timeline, owners, and change windows with platform, application, and support teams. | Approved execution plan |
 
@@ -56,6 +70,8 @@ Before starting execution, confirm the following prerequisites are complete:
 | Run golden dataset evaluation | Execute the **[evaluation guide](evaluation-guide.md)** workflow against the source and target models using your real prompts and scenarios. | Evaluation report |
 | Compare quality metrics | Review coherence, relevance, groundedness, and fluency scores. Add task-specific checks if your workload depends on tool calling, JSON schemas, or multi-step orchestration. | Quality comparison summary |
 | Test prompt compatibility | Validate prompt templates, roles, parameters, and response formatting. Adapt prompts as needed using the guidance in **[API changes by model](api-changes-by-model.md)**. | Prompt compatibility checklist |
+| Re-tune instructions | For Foundry agents, run [Agent Optimizer](agent-optimizer.md) with your dataset and evaluators to generate and score candidate instructions for the new model; for a single prompt, try Prompt Optimizer in the portal. Use read-only tools or isolated resources during optimization runs. | Selected candidate configuration |
+| Score against your quality bar | Run your [rubric evaluator](rubric-evaluation.md) on both models alongside the built-in metrics. | Rubric comparison |
 | Load test the candidate | Measure P50, P95, and P99 latency, throughput, retry volume, timeouts, and error rates under expected load. | Performance test results |
 
 > **📝 Note:** Define acceptable thresholds before testing begins. If the target model must stay within 5% of baseline for a key metric, document that before you run the comparison.
@@ -72,6 +88,7 @@ Before starting execution, confirm the following prerequisites are complete:
 |----------|------------|--------|
 | Route a pilot slice | Send 5-10% of production traffic to the candidate model. Start with low-risk routes or internal users where possible. | Pilot routing change |
 | Run shadow mode | If your architecture allows it, send the same requests to both source and target models, compare outputs, but continue serving responses from the source model. | Shadow comparison log |
+| Watch production findings | Use Foundry [agent insights](https://learn.microsoft.com/azure/foundry/observability/how-to/agent-insights) or continuous evaluation to surface recurring failures in pilot traffic. | List of recurring issues |
 | Monitor production signals | Track error rates, latency percentiles, token usage, cost per request, and user feedback or satisfaction signals. | Pilot dashboard |
 | Hold long enough to see variation | Keep the pilot live for at least 7 days so you capture weekday/weekend patterns, background jobs, and support escalations. | One-week production evidence |
 
@@ -112,7 +129,7 @@ Operational rules for this phase:
 | Activity | What to do | Output |
 |----------|------------|--------|
 | Confirm 100% traffic | Verify all production traffic is served by the new model and no unintended callers still hit the source deployment. | Traffic validation report |
-| Re-run the evaluation suite | Execute the full evaluation workflow one final time against the production-ready configuration. | Final evaluation package |
+| Re-run the evaluation suite | Execute the full evaluation workflow one final time against the production-ready configuration, including multi-turn conversations if the app is conversational. | Final evaluation package |
 | Validate cost | Compare real token usage and cost per request against the projections created in Phase 1. | Cost validation summary |
 | Document prompt changes | Capture every prompt, parameter, routing, and schema adjustment made during testing and rollout. | Migration change log |
 | Collect stakeholder sign-off | Review results with platform, product, security, and support stakeholders. | Approved migration record |
@@ -130,7 +147,7 @@ Operational rules for this phase:
 | Decommission the source deployment | Remove the old deployment only after the grace period ends and validation is complete. | Retired source deployment |
 | Archive evidence | Store rollout notes, dashboards, evaluation outputs, and incident links for future audits. | Archived migration package |
 | Update operations artifacts | Refresh runbooks, dashboards, on-call notes, and alert thresholds for the new model. | Updated operational docs |
-| Update configuration | Remove hardcoded model references, stale deployment names, and temporary feature flags. | Clean configuration state |
+| Update configuration | Remove hardcoded model references, stale deployment names, and temporary feature flags. Set the new deployment's `versionUpgradeOption` deliberately. | Clean configuration state |
 | Close the work item | Complete the migration ticket, project, or change record. | Closed migration record |
 
 > **📝 Note:** Cleanup should happen only after the team agrees the migration is complete and rollback is no longer needed.
@@ -161,6 +178,8 @@ Rollback planning is part of the migration, not a last-minute contingency. Defin
 5. Notify stakeholders, on-call responders, and support teams that rollback has been executed.
 6. Capture the exact time window, affected traffic percentage, failing prompts, and triggering metrics.
 
+> **📝 Note:** Rollback only works while the source model still serves traffic. After its retirement date, "All inference requests return 410 Gone" ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)); keep a second, already-validated fallback (another model or model router) for rollouts close to a retirement date.
+
 ### Post-rollback
 
 - Analyze what failed: quality regression, latency spike, schema drift, tool behavior, or cost increase.
@@ -189,7 +208,7 @@ gantt
     axisFormat  Week %W
 
     section Standard (90+ days)
-    Assessment                :s1, 2026-05-04, 7d
+    Assessment                :s1, 2027-01-04, 7d
     Testing                   :s2, after s1, 14d
     Pilot / Shadow            :s3, after s2, 7d
     Gradual Rollout           :s4, after s3, 14d
@@ -197,13 +216,13 @@ gantt
     Cleanup                   :s6, after s5, 7d
 
     section Accelerated (30-90 days)
-    Assessment + Testing      :a1, 2026-05-04, 14d
+    Assessment + Testing      :a1, 2027-01-04, 14d
     Pilot / Shadow            :a2, after a1, 3d
     Gradual Rollout           :a3, after a2, 7d
     Validation + Cleanup      :a4, after a3, 4d
 
     section Emergency (<30 days)
-    Assessment + Testing      :e1, 2026-05-04, 7d
+    Assessment + Testing      :e1, 2027-01-04, 7d
     Direct Migration          :crit, e2, after e1, 5d
     Heightened Monitoring     :crit, e3, after e2, 2d
 ```
@@ -220,14 +239,15 @@ Use the same dashboards and alert thresholds from baseline through final validat
 |--------|----------------|-----------------------|
 | Error rates (HTTP 4xx/5xx) | Detect availability, auth, quota, and compatibility failures quickly | Pilot, gradual rollout, rollback |
 | Latency (P50, P95, P99) | Validate user experience and downstream timeout budgets | Testing, pilot, gradual rollout |
-| Token consumption (input + output + reasoning) | Detect unexpected prompt expansion or reasoning token cost | Testing, pilot, validation |
+| Token consumption (input + output + reasoning) | Detect unexpected prompt expansion or reasoning token cost; GPT-5.6 and GPT-6 default `reasoning.context` to `all_turns`, which raises multi-turn usage ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)) | Testing, pilot, validation |
+| Selected model (model router only) | Confirm which underlying models serve traffic and how that shifts over time | Pilot, gradual rollout, validation |
 | Cost per request | Verify the model stays within budget expectations | Pilot, gradual rollout, validation |
 | Quality metrics | Catch semantic regressions if continuous evaluation is enabled | Testing, pilot, validation |
 | User feedback / satisfaction scores | Detect issues automated metrics may miss | Pilot, gradual rollout, validation |
 
 Operational checklist:
 
-- [ ] Error rates (HTTP 4xx/5xx)
+- [ ] Error rates (HTTP 4xx/5xx), including HTTP 429 with `x-ms-budget-cause: budget_exceeded` if Foundry [cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls) (preview) are on
 - [ ] Latency (P50, P95, P99)
 - [ ] Token consumption (input + output + reasoning)
 - [ ] Cost per request
@@ -241,5 +261,9 @@ Operational checklist:
 - [Migration Paths](migration-paths.md)
 - [Migration Feasibility Assessment](migration-feasibility-assessment.md)
 - [Evaluation Guide](evaluation-guide.md)
+- [Rubric Evaluation](rubric-evaluation.md)
+- [Agent Optimizer](agent-optimizer.md)
+- [Model Router](model-router.md)
 - [Cloud Eval Tracking Across Models](cloud-eval-tracking-across-models.md)
 - [API Changes by Model](api-changes-by-model.md)
+- [Responses API Migration](responses-api-migration.md)

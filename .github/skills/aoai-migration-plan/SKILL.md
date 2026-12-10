@@ -1,353 +1,242 @@
 ---
 name: aoai-migration-plan
 description: >
-  Generate a phased migration execution plan for Azure OpenAI model transitions.
-  Covers assessment, testing, pilot, gradual rollout, validation, and cleanup phases
-  with checklists, gate criteria, risk registers, and rollback strategies.
-  USE FOR: migration plan, project plan, rollout plan, migration timeline, migration checklist,
-  phased migration, canary deployment, rollback strategy, migration risk, cutover plan,
-  migration steps, migration template.
-  DO NOT USE FOR: choosing a target model (use aoai-model-lifecycle),
-  code-level API changes (use aoai-model-migration),
-  evaluation setup (use aoai-migration-evaluation).
+  Generate a phased execution plan for any Azure OpenAI / Microsoft Foundry model
+  upgrade (GPT-4o, GPT-4.1, GPT-5.x, o-series to GPT-5.6 / GPT-6.x, or a pinned
+  model to model router). Covers assessment, testing, pilot, gradual rollout,
+  validation and cleanup with checklists, gate criteria, risk registers and
+  rollback strategies, including the Responses API migration step, rubric
+  evaluation, Agent Optimizer re-tuning and budget guardrails.
+  USE FOR: migration plan, upgrade plan, project plan, rollout plan, migration timeline,
+  migration checklist, phased migration, canary deployment, rollback strategy,
+  migration risk, cutover plan, go/no-go gate, o-series retirement plan,
+  GPT-6 upgrade plan, model router rollout, Responses API migration plan,
+  Agent Optimizer step, rubric gate.
+  DO NOT USE FOR: retirement dates or choosing a target model (use aoai-model-lifecycle
+  and aoai-model-migration), code-level API changes (use aoai-model-migration),
+  evaluation setup, judge or rubric design (use aoai-migration-evaluation).
 ---
 
-# Azure OpenAI Migration Execution Plan Skill
+# Azure OpenAI Upgrade Execution Plan Skill
 
-> **⚠️ Retirement dates and model availability change frequently.** Always verify against the **[official Azure OpenAI Model Retirements page](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements)** before finalizing any migration timeline.
+> Last verified: December 2026
+
+> **⚠️ Important:** Verify every date against the official **[retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)** before finalizing a timeline; repo summary in [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md). Retirement dates "aren't extendable".
 
 ## Purpose
 
-Generate structured, phased migration execution plans for Azure OpenAI model transitions. Use this skill when the user already knows the source and target models and needs the operational rollout plan: scope, owners, phases, gates, risks, rollback criteria, and cleanup activities.
+Turn a chosen upgrade (source → target model, or → model router) into an operational plan: scope, owners, phases, gates, risks, rollback and cleanup. Use it once the target is known; scope is any model upgrade, not only GPT-4o.
 
 ## When to Use
 
-- Creating a project plan for an Azure OpenAI model migration
-- Building a rollout checklist for production model cutover
-- Planning a phased canary or blue-green migration
-- Translating retirement deadlines into an execution timeline
-- Preparing stakeholder-ready migration plans with go/no-go gates
-- Defining rollback criteria before production rollout
-- Coordinating app, platform, operations, and business owners during migration
+- Project plan or rollout checklist for a model upgrade or a move to model router
+- Translating a retirement date into a dated plan with go/no-go gates
+- Planning the Chat Completions → Responses API change that GPT-6.x tool calling requires
+- Stakeholder-ready plan with rollback criteria and owners
 
 ## Decision Logic
 
-Choose the migration plan shape based on time remaining before the source model retirement date.
+### Planning mode (time to the source retirement date)
 
-| Time until retirement | Planning mode | How to adapt the plan |
+| Time left | Mode | Plan shape |
 |---|---|---|
-| **Less than 30 days** | **Accelerated** | Compress phases, run assessment and testing in parallel where possible, shorten approval windows, and skip the pilot only if risk is understood and rollback is proven. |
-| **30-90 days** | **Standard** | Use the full six phases with abbreviated timelines, one pilot window, and shorter document review cycles. |
-| **More than 90 days** | **Full** | Use the full six phases with comfortable buffers, broader stakeholder review, multiple evaluation rounds, and time for prompt tuning or code remediation. |
+| **Date passed** (o-series 2026-11-19, codex-mini 2026-11-17, `*-chat` 2026-06-29) | **Emergency** | Accelerated plan now; deployments may already return `410 Gone` (whether the o-series retirement took effect isn't documented). Rollback = previous working deployment, not the retired model. |
+| **< 30 days** | **Accelerated** | Compress phases, run assessment and testing in parallel; skip the pilot only if rollback is proven. |
+| **30–90 days** | **Standard** | All six phases, abbreviated; one pilot window. |
+| **> 90 days** | **Full** | All six phases with buffers, several evaluation rounds, time for prompt re-tuning. |
 
-> **📝 Note:** If the source model has already retired or auto-upgrade is imminent, switch immediately to an accelerated plan and treat rollback readiness as mandatory.
+Reference dates (December 2026): gpt-4o 2024-05-13 → 2027-01-14 (accelerated/standard); gpt-chat-latest 2026-08-06 → 2027-01-12; gpt-5 / gpt-5-nano → 2027-02-09; Microsoft-Decision-1 judge → 2027-02-04; other gpt-4o versions, gpt-4o-mini, gpt-4.1 family → 2027-04-14. gpt-6.2 has no documented retirement date yet.
+
+### Plan add-ons (include when they apply)
+
+| Condition | Add to the plan |
+|---|---|
+| Target is gpt-6-astra, gpt-6.1-sol or gpt-6.2-*, and the app uses function tools | **Responses API migration** workstream (tools fail on Chat Completions) |
+| Target is gpt-6-sol / gpt-6-luna / gpt-6.1-terra with tools on Chat Completions | Either pin `reasoning_effort: "none"` or plan the Responses migration |
+| Target is model router or Auto | Router configuration (mode, subset), router-vs-fixed evaluation, `response.model` logging, recurring re-evaluation |
+| Agent or prompt-heavy app | Rubric evaluators + Agent Optimizer / Prompt Optimizer re-tuning in Testing |
+| Provisioned (PTU), Batch, Regional Standard source | Manual migration (no auto-upgrade); check footnote ⁴ replacements (gpt-5.6 not offered for Batch/Regional Standard) |
+| Fine-tuned source | Re-fine-tune on the new base before the deployment retirement date |
+| Embeddings | Full re-embedding project; no in-place upgrade |
 
 ## What to Produce
 
-When using this skill, generate a migration plan document with:
-
-- A clear **source model**, **target model**, **deadline**, and **owner**
-- A **six-phase plan** with tasks, dates, owners, dependencies, and gate criteria
-- A **risk register** with mitigations and contingency actions
-- A **cost impact table** comparing current and projected run rates
-- A **rollback strategy** with explicit triggers and verification steps
-- A final **decision summary** with next milestone and blockers
-
-Use this structure:
+A plan document with: source, target, retirement date, planning mode, owners; the six phases with tasks, dates, owners, dependencies and gates; risk register; cost impact table (no prices); rollback strategy; decision summary with next milestone and blockers.
 
 ```markdown
-# Azure OpenAI Migration Plan
+# Model Upgrade Plan — <workload>
 
-## Migration Summary
-- Application / workload:
-- Environment(s):
-- Source model:
-- Target model:
-- Retirement date:
+## Summary
+- Workload / environments:
+- Source model (version, deployment type, update policy):
+- Target (model or model router + mode/subset):
+- Source retirement date (schedule link):
 - Planning mode:
-- Executive owner:
-- Technical owner:
-- Change window:
+- API change needed (Chat Completions → Responses): yes/no
+- Executive owner / technical owner / change window:
 
 ## Phase 1: Assessment
 ...
-
-## Phase 2: Testing
-...
 ```
+
+Microsoft's [model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration) phases map to this template: Discover + Assess → Phase 1, Adapt + Validate → Phase 2, Roll out → Phases 3–5, Retire → Phase 6.
 
 ## Six-Phase Plan Template
 
 ### Phase 1: Assessment
 
-**Goal:** Validate feasibility, confirm capacity, identify all impacted deployments, and estimate cost impact.
+**Goal:** confirm scope, target, capacity and code impact.
 
-**Checklist**
+- [ ] Confirm the retirement date, lifecycle stage and listed replacement on the schedule
+- [ ] Inventory deployments using the source (model, version, SKU, `versionUpgradeOption`, region), including judge deployments
+- [ ] Map every app, environment, workflow and region using them
+- [ ] Choose the target with `aoai-model-migration` (or model router, with mode and subset)
+- [ ] Confirm quota and regional / deployment-type availability (APAC DZ, Provisioned, Batch)
+- [ ] Identify code changes: v1 `OpenAI` client + Entra scope, parameters, `reasoning_effort`, tools → Responses API, retired SDKs (`azure-ai-inference`, Assistants API, stored completions)
+- [ ] Estimate token impact (reasoning tokens, `reasoning.context: all_turns` on GPT-5.6/6) and plan budget guardrails
+- [ ] Name owners, approvers and change windows; pick the planning mode
 
-- [ ] Confirm the retirement date and replacement path
-- [ ] Inventory all Azure OpenAI deployments using the source model
-- [ ] Identify every application, environment, workflow, and region using the deployment
-- [ ] Confirm quota, capacity, and regional availability for the candidate model
-- [ ] Identify required code, prompt, configuration, or infrastructure changes
-- [ ] Estimate expected cost impact and budget implications
-- [ ] Identify owners, approvers, support contacts, and change windows
-- [ ] Decide whether the migration can use pilot plus progressive rollout or needs an accelerated path
+**Gate — Go/No-Go:** target, capacity and code scope agreed.
 
-**Outputs**
+### Phase 2: Testing (Adapt + Validate)
 
-- Deployment inventory
-- Scope and dependency list
-- Initial cost impact estimate
-- Draft timeline and owner matrix
+**Goal:** prove the target meets quality, compatibility and performance in non-production.
 
-**Gate — Go/No-Go**
+- [ ] Deploy the candidate (and/or a model router deployment or subset) in test
+- [ ] Apply code changes; if required, **migrate tool calls to the Responses API** and re-test tool flows end to end
+- [ ] Baseline the current model on the golden dataset with built-in metrics and **rubric evaluators**, using a **fixed judge** (repo default `gpt-6-luna`; a listed model such as `gpt-5.4-mini` for quality rubrics)
+- [ ] Evaluate the candidate as-is with the same dataset, rubric version and judge
+- [ ] If it regresses: re-tune with **Prompt Optimizer** or **Agent Optimizer** (read-only tools), then re-validate the chosen candidate on a **held-out** slice
+- [ ] Router option: compare router vs single-model baseline (quality, cost, P50/P95 latency, policy); log `response.model`
+- [ ] Multi-turn evaluation for conversational/agent flows; check `status: incomplete` rate
+- [ ] Load and latency tests; monitoring, Insights and dashboards ready for pilot
+- [ ] Record known deviations and follow-ups
 
-Proceed only when feasibility is confirmed, candidate capacity is available, and stakeholders agree on the migration path.
+**Gate — Quality and Performance:** acceptance criteria met on the held-out set (mandatory rubric dimensions 100%), no unresolved high-severity issue.
 
-### Phase 2: Testing
-
-**Goal:** Prove that the target model meets quality, compatibility, and performance expectations in non-production.
-
-**Checklist**
-
-- [ ] Create a test deployment for the candidate model
-- [ ] Run the evaluation suite against representative scenarios
-- [ ] Compare quality metrics for source versus target
-- [ ] Test prompt compatibility and required prompt updates
-- [ ] Validate parameter compatibility and API behavior
-- [ ] Run load and latency tests under expected traffic patterns
-- [ ] Confirm monitoring, alerting, and dashboards are ready for pilot
-- [ ] Record known issues, accepted deviations, and follow-up actions
-
-**Outputs**
-
-- Test report and comparison summary
-- Prompt or configuration adjustments
-- Performance and reliability results
-- Acceptance criteria baseline for pilot
-
-**Gate — Quality and Performance**
-
-Proceed only when quality, reliability, and latency meet acceptance criteria for the workload.
-
-> **💡 Tip:** Use the sibling `aoai-migration-evaluation` skill to define the evaluation approach, datasets, and quality thresholds used in this phase.
+> **💡 Tip:** Use `aoai-migration-evaluation` for judge choice, rubric design, Decision-1 trade-offs and the optimizer loop.
 
 ### Phase 3: Pilot
 
-**Goal:** Validate the candidate model on a small slice of real production traffic before full rollout.
+**Goal:** validate on a small slice of real traffic.
 
-**Checklist**
+- [ ] Route **5–10%** of production traffic to the target
+- [ ] Monitor errors (incl. `410 Gone`, budget `429` with `x-ms-budget-cause: budget_exceeded`), latency, tokens per request, safety signals, feedback
+- [ ] Run **Insights** on the new version's traces; turn findings into regression rows (human annotation, task-level rubric)
+- [ ] Keep the source deployment fully available
+- [ ] Run at least **7 days** unless accelerated
+- [ ] Pilot review with go/no-go stakeholders
 
-- [ ] Route **5-10%** of production traffic to the candidate deployment
-- [ ] Monitor error rates, latency, safety signals, and user feedback
-- [ ] Keep the source deployment fully available for immediate rollback
-- [ ] Run the pilot for a minimum of **7 days** unless an accelerated plan is required
-- [ ] Review support tickets, product feedback, and business KPIs
-- [ ] Compare pilot behavior with baseline production metrics
-- [ ] Hold a pilot review meeting with go/no-go stakeholders
+**Gate — Pilot Stability:** metrics within tolerance, no open high-severity issues.
 
-**Outputs**
-
-- Pilot scorecard
-- Production-observed issue log
-- Updated risk register
-- Recommendation to expand, hold, or roll back
-
-**Gate — Pilot Stability**
-
-Proceed only when pilot metrics are stable, within agreed tolerance, and no unresolved high-severity issues remain.
-
-> **⚠️ Important:** In an accelerated migration, skipping the pilot is a risk decision, not a default. Only skip it if rollback is proven, monitoring is strong, and the retirement deadline leaves no safe alternative.
+> **⚠️ Important:** Skipping the pilot is a risk decision, not a default.
 
 ### Phase 4: Migration
 
-**Goal:** Gradually shift all traffic to the target deployment while preserving rollback capability.
+**Goal:** shift all traffic while keeping rollback.
 
-**Checklist**
+- [ ] 25% → 50% → 75% → 100%, holding **24–48 hours** at each step
+- [ ] Keep the source deployment active until validation completes (and before its retirement date)
+- [ ] Router: confirm the mode/subset in production matches what was evaluated
+- [ ] Reconfirm incident contacts at each step; pause on any rollback trigger
 
-- [ ] Shift traffic to **25%** and monitor for **24-48 hours**
-- [ ] Shift traffic to **50%** and monitor for **24-48 hours**
-- [ ] Shift traffic to **75%** and monitor for **24-48 hours**
-- [ ] Shift traffic to **100%** and continue heightened monitoring
-- [ ] Keep the source deployment active until validation is complete
-- [ ] Reconfirm incident response contacts at each increment
-- [ ] Pause progression immediately if rollback criteria are met
-
-**Outputs**
-
-- Rollout checkpoint log
-- Traffic split record
-- Incident and mitigation log
-- Final cutover timestamp
-
-**Gate — Controlled Cutover**
-
-Proceed to the next traffic increment only when the current increment is stable and within tolerance.
+**Gate — Controlled Cutover:** each increment stable before the next.
 
 ### Phase 5: Validation
 
-**Goal:** Confirm the migration is complete, stable, and accepted by technical and business stakeholders.
+**Goal:** confirm completion and acceptance.
 
-**Checklist**
+- [ ] All traffic on the target; no hidden references to the source
+- [ ] Full evaluation suite (golden + rubric) after cutover, same judge
+- [ ] Error rate, latency, safety and token usage within range; actual vs projected cost reviewed
+- [ ] Set `versionUpgradeOption` deliberately on the new deployment; record its retirement date (or "not documented")
+- [ ] Sign-off from engineering, operations and business owners
 
-- [ ] Verify all production traffic is on the target deployment
-- [ ] Run the full evaluation suite after cutover
-- [ ] Confirm error rate, latency, and safety metrics are within expected range
-- [ ] Verify projected versus actual cost impact is acceptable
-- [ ] Confirm no hidden dependencies still reference the source deployment
-- [ ] Collect stakeholder sign-off from engineering, operations, and business owners
+**Gate — Sign-Off.**
 
-**Outputs**
+### Phase 6: Cleanup (Retire)
 
-- Post-cutover validation report
-- Final cost review
-- Stakeholder sign-off record
-- Decision to decommission source deployment
-
-**Gate — Sign-Off**
-
-Proceed only when all traffic is stable on the target deployment, post-cutover checks pass, and stakeholders approve closure.
-
-### Phase 6: Cleanup
-
-**Goal:** Remove obsolete assets and capture lessons learned.
-
-**Checklist**
-
-- [ ] Decommission the source deployment after the rollback window closes
-- [ ] Archive migration evidence, reports, and approvals
-- [ ] Update runbooks, dashboards, and operational documentation
-- [ ] Update infrastructure-as-code, environment variables, and inventory records
-- [ ] Close the migration ticket or change record
-- [ ] Document lessons learned for the next model transition
-
-**Outputs**
-
-- Updated runbooks and inventory
-- Archived migration package
-- Closed change record
-- Retrospective notes
-
-**Gate — Closure**
-
-Close the migration only after source assets are retired, documentation is updated, and ownership is clear for steady-state operations.
+- [ ] Decommission the source after the rollback window
+- [ ] Update IaC, env vars (`*_DEPLOYMENT`), inventory, runbooks, dashboards
+- [ ] Keep the eval definition and add the new model's run as the next baseline; schedule continuous evaluation (router: recurring)
+- [ ] Archive evidence; close the change record; retrospective
 
 ## Timeline Guidance
 
-Use the six phases in all modes, but compress them differently.
-
-| Phase | Accelerated (<30 days) | Standard (30-90 days) | Full (>90 days) |
+| Phase | Accelerated (< 30 days) | Standard (30–90) | Full (> 90) |
 |---|---|---|---|
-| Assessment | 1-3 days | 3-7 days | 1-2 weeks |
-| Testing | 3-7 days | 1-2 weeks | 2-4 weeks |
-| Pilot | 0-3 days or skipped if necessary | 1 week | 1-2 weeks |
-| Migration | 2-5 days | 1-2 weeks | 2-3 weeks |
-| Validation | 1-3 days | 3-5 days | 1 week |
-| Cleanup | 1-2 days | 2-5 days | 1 week |
+| Assessment | 1–3 days | 3–7 days | 1–2 weeks |
+| Testing (incl. Responses migration, optimizer) | 3–7 days | 1–2 weeks | 2–4 weeks |
+| Pilot | 0–3 days or skipped | 1 week | 1–2 weeks |
+| Migration | 2–5 days | 1–2 weeks | 2–3 weeks |
+| Validation | 1–3 days | 3–5 days | 1 week |
+| Cleanup | 1–2 days | 2–5 days | 1 week |
 
-> **📝 Note:** These are planning ranges, not guarantees. Adapt them to business criticality, approval cycles, and regional deployment complexity.
+Planning ranges, not guarantees. Add time when the Responses API migration or re-fine-tuning is in scope.
 
 ## Risk Register Template
 
-Populate and maintain this table throughout the migration.
-
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Quality regression in production responses | Medium | High | Run representative evaluations early, pilot on real traffic, and define rollback triggers before cutover. |
-| Capacity shortage or quota unavailability | Medium | High | Validate quota and regional availability during assessment; request increases before testing completes. |
-| Prompt incompatibility with the target model | Medium | Medium | Test prompts and parameters in non-production; isolate and version prompt changes. |
-| Latency increase during peak traffic | Medium | High | Run load tests, monitor pilot latency, and pause rollout at the first unstable checkpoint. |
-| Cost overrun after migration | Medium | Medium | Estimate projected usage up front, compare pilot cost signals, and verify actual run rate after cutover. |
+| Quality regression on business rules | Medium | High | Rubric gates, held-out validation, pilot, rollback triggers |
+| Tool calls fail after switching to GPT-6.x on Chat Completions | High if tools used | High | Responses API migration in Phase 2, or `none` where supported; `call_model()` auto-routing |
+| Token / cost increase (reasoning tokens, `all_turns` context, longer optimized prompts) | Medium | Medium | Re-baseline tokens; cost controls (alert, then block); reconcile with Cost Management |
+| Router behavior drift (pool changes under same version) | Medium | Medium | Subset, `response.model` logging, recurring evaluation |
+| Capacity / regional or deployment-type gaps (Batch, Regional Standard, PTU) | Medium | High | Validate in Phase 1; footnote ⁴ alternatives |
+| Judge retires or changes mid-project | Low | Medium | Judge with a long runway; re-score baseline on change |
+| Optimizer run touches production via tools | Low | High | Read-only or isolated tools |
+| Preview feature changes (Auto, rubrics, Decision judge) | Medium | Medium | Not the only gate; fallback path documented |
 
 ## Cost Impact Template
 
-Do not hard-code pricing in the plan. Use placeholders and attach the latest pricing or FinOps estimate separately.
+No prices in the plan; link the [pricing page](https://azure.microsoft.com/pricing/details/cognitive-services/openai-service/) or a FinOps estimate.
 
-| Cost Category | Current State | Projected State | Variance | Notes |
+| Category | Current | Projected | Variance | Notes |
 |---|---|---|---|---|
-| Model deployment / token usage | TBD | TBD | TBD | Compare current source-model spend versus expected target-model spend. |
-| Supporting infrastructure | TBD | TBD | TBD | Include any changes to caching, gateways, monitoring, or storage. |
-| Evaluation and test environments | TBD | TBD | TBD | Include temporary test or pilot environments if relevant. |
-| Operational support | TBD | TBD | TBD | Include added on-call coverage or change-management effort if tracked. |
-| **Total** | TBD | TBD | TBD | Validate after pilot and after full rollout. |
+| Model tokens (incl. reasoning) | TBD | TBD | TBD | Re-baseline after Phase 2 |
+| Router routing fee (if router) | TBD | TBD | TBD | Per 1M input tokens; PTU-served pays only the fee |
+| Evaluation and optimizer runs | TBD | TBD | TBD | Judge and optimization model usage |
+| Supporting infra and operations | TBD | TBD | TBD | Gateways, monitoring, on-call |
+| **Total** | TBD | TBD | TBD | Validate after pilot and cutover |
 
 ## Rollback Strategy
 
-Define rollback before any production traffic moves.
+**Triggers:** error rate or latency beyond tolerance; quality or rubric regression; safety/policy violations; Sev 1/2 incident attributed to the change; stakeholder rejection.
 
-### Rollback Triggers
+**Procedure:** stop progression → route traffic back to the source (or previous working deployment if the source is retired) → verify health → freeze changes → capture logs, prompts, `response.model`, traffic split → update the incident/change record → decide retry, remediate or retarget.
 
-Roll back immediately if any of the following occur:
+**Verify:** traffic back on source, errors and latency at baseline, impact stabilized, owner and next decision point assigned.
 
-- Error rate exceeds the agreed tolerance for the workload
-- Latency materially exceeds the approved range during rollout or pilot
-- Quality regression is observed in user-facing outputs or evaluation results
-- Safety, compliance, or policy violations increase after cutover
-- A Sev 1 or Sev 2 production incident is attributed to the migration
-- Business stakeholders reject pilot or rollout outcomes
-
-### Rollback Procedure
-
-1. Stop any further traffic progression.
-2. Route traffic back to the source deployment.
-3. Verify the source deployment is healthy and serving expected volume.
-4. Freeze candidate rollout changes until root cause is understood.
-5. Capture logs, metrics, prompts, and traffic split state for analysis.
-6. Open or update the incident/change record.
-7. Decide whether to retry, remediate, or select a different target model.
-
-### Rollback Verification Checklist
-
-- [ ] Traffic has returned to the source deployment
-- [ ] Error rate and latency have returned to baseline
-- [ ] Customer-facing impact has stabilized
-- [ ] Incident owner and remediation plan are assigned
-- [ ] Next decision point is scheduled
-
-## Cross-References
-
-Use sibling skills together rather than overloading this one.
-
-- Use **`aoai-model-lifecycle`** for retirement dates, lifecycle status, and target model selection
-- Use **`aoai-model-migration`** for code-level API changes, SDK updates, and parameter adaptation
-- Use **`aoai-migration-evaluation`** for evaluation methodology, golden datasets, A/B comparisons, and acceptance criteria
+> **⚠️ Important:** Rollback is only possible before the source retirement date. Plan cutover with enough margin, and never rely on auto-upgrade as the rollback path.
 
 ## Plan Generation Guidance
 
-When drafting the final plan for a user:
-
-- Prefer a phased checklist over narrative paragraphs
-- Include named owners for each phase when the user provides teams or roles
-- Convert vague requests into concrete milestones, gates, and rollback triggers
-- Call out assumptions explicitly if the user did not provide traffic, region, or deadline details
-- Keep the source deployment active until validation is complete
-- Use fictional examples such as **Contoso** if an example organization is needed
-- Avoid specific benchmark numbers or pricing claims unless the user supplies them
+- Phased checklists over narrative; named owners when provided; explicit assumptions when traffic, region or deadline are missing.
+- Fictitious names only (Contoso, Fabrikam); no benchmark numbers or prices unless the user supplies them.
+- Mark preview features and documented conflicts as such in the plan.
 
 ## Must Not
 
-- Choose a target model without validating retirement status and replacement options
-- Treat testing as optional before production rollout
-- Decommission the source deployment before rollback readiness is confirmed
-- Collapse assessment, testing, and rollout into one undocumented change window unless an emergency retirement forces it
-- Publish pricing or benchmark claims without fresh authoritative sources
-- Use real customer names or identifiable production details in the plan
+- Pick a target without checking its retirement status and runway (gpt-6.1-terra retires 2027-10-26, before gpt-6.1-sol).
+- Plan a GPT-6.x tool-calling upgrade without the Responses API step.
+- Treat testing, the held-out re-validation or rollback readiness as optional.
+- Decommission the source before validation and rollback window close.
+- Publish prices, invented dates or unverified GA claims.
+- Use real customer names.
+
+## Cross-References
+
+- **`aoai-model-lifecycle`**: dates, policies, inventory, notifications, budget guardrails
+- **`aoai-model-migration`**: target choice, client, parameters, Responses API, model router
+- **`aoai-migration-evaluation`**: judge, rubric, Decision-1, multi-turn, Insights, Agent Optimizer, router evaluation
 
 ## Repository Resources
 
-> **💡 Tip:** This skill provides rollout planning guidance. For the latest model dates, migration paths, and evaluation details, always check the repo documentation — it is updated more frequently than this skill.
-
-- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) — retirement dates and urgency planning
-- [`docs/migration-paths.md`](../../../docs/migration-paths.md) — target model decision guidance
-- [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) — evaluation methodology and metrics
-- [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md) — rollout and governance best practices
-- [`docs/getting-started.md`](../../../docs/getting-started.md) — setup and migration checklist
-- [`README.md`](../../../README.md) — repo overview and related guides
+- [`docs/migration-execution-guide.md`](../../../docs/migration-execution-guide.md) · [`docs/migration-feasibility-assessment.md`](../../../docs/migration-feasibility-assessment.md) · [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) · [`docs/migration-paths.md`](../../../docs/migration-paths.md)
+- [`docs/responses-api-migration.md`](../../../docs/responses-api-migration.md) · [`docs/model-router.md`](../../../docs/model-router.md) · [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) · [`docs/rubric-evaluation.md`](../../../docs/rubric-evaluation.md) · [`docs/agent-optimizer.md`](../../../docs/agent-optimizer.md) · [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md)
 
 ## References
 
-- [Azure OpenAI Model Retirements](https://learn.microsoft.com/azure/ai-foundry/openai/concepts/model-retirements) — authoritative retirement dates
-- [Azure OpenAI Models Overview](https://learn.microsoft.com/azure/ai-services/openai/concepts/models) — model capabilities and availability
-- [API Version Lifecycle](https://learn.microsoft.com/azure/ai-foundry/openai/api-version-lifecycle) — API lifecycle guidance
-- [What's New in Azure OpenAI](https://learn.microsoft.com/azure/ai-foundry/openai/whats-new) — latest platform changes
-- [Azure Service Health Alerts](https://learn.microsoft.com/azure/service-health/alerts-activity-log-service-notifications-portal) — notification setup
+- [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) · [Deprecations and retirements policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) · [Model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration)
+- [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) · [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls)
+- [Azure Service Health alerts](https://learn.microsoft.com/azure/service-health/alerts-activity-log-service-notifications-portal)

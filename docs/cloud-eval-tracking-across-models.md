@@ -541,5 +541,5 @@ jobs:
 - [Evaluate conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-conversations) — multi-turn evaluation
 - [Built-in evaluators catalog](https://learn.microsoft.com/azure/foundry/concepts/built-in-evaluators) — all available metrics
 - [Evaluate model router](https://learn.microsoft.com/azure/foundry/openai/how-to/evaluate-model-router) — router vs single-model baseline
-- [Azure OpenAI Evals API](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/evaluations) — API reference
+- [Cloud evaluation with the Foundry SDK](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation) — evals API how-to
 - [Continuous evaluation for agents](https://learn.microsoft.com/azure/ai-foundry/how-to/continuous-evaluation-agents) — scheduled and rule-based evaluation

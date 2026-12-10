@@ -340,12 +340,16 @@ class MigrationEvaluator:
         self.source_deployment = source_deployment
         self.target_deployment = target_deployment
         self.judge_deployment = judge_deployment
+        self.endpoint = endpoint
+        self.api_key = api_key
 
         # Accept file path (str) or list of TestCase objects
         if isinstance(test_cases, str):
             test_cases = load_test_cases(test_cases)
         self.test_cases = test_cases
 
+        # Same create_client path for all three clients, so gateway settings
+        # (AZURE_OPENAI_BASE_URL, AZURE_OPENAI_API_KEY) apply to the judge too.
         self.source_client = create_client(source_model, endpoint, api_key)
         self.target_client = create_client(target_model, endpoint, api_key)
         self.judge_client = create_client(self.judge_model, endpoint, api_key)
@@ -496,8 +500,8 @@ class MigrationEvaluator:
             test_cases=[test_case],
             metrics=self.metrics,
             judge_model=self.judge_model,
-            endpoint=None,
-            api_key=None,
+            endpoint=self.endpoint,
+            api_key=self.api_key,
             source_deployment=self.source_deployment,
             target_deployment=self.target_deployment,
             judge_deployment=self.judge_deployment,

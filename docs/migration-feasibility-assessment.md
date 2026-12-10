@@ -1,12 +1,14 @@
 # Migration Feasibility Assessment Framework
 
-> **⚠️ Important:** Retirement dates, model capabilities, and regional availability change frequently. Always verify against the **[official Azure OpenAI Model Retirements page](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/model-retirements)** before committing to a migration plan.
->
-> Last verified: **May 2026**
+> Last verified: December 2026
+
+> **⚠️ Important:** Retirement dates, model capabilities, and regional availability change frequently. Always verify against the official **[model retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)** and **[Foundry Models sold directly by Azure](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure)** before committing to an upgrade plan.
 
 ## Overview
 
-Choosing the right target model is only step one. Before committing engineering time, budget, and rollout planning, evaluate whether the migration is actually feasible for **your** workload.
+Choosing the right target model is only step one. Before committing engineering time, budget, and rollout planning, evaluate whether the upgrade is actually feasible for **your** workload. The framework applies to any upgrade: GPT-4o or GPT-4.1 to GPT-5.x / GPT-6.x, an older GPT-5.x to GPT-5.6 or GPT-6.x, or a fixed model to [model router](model-router.md).
+
+> **📝 Note:** This is the *Assess* phase of Microsoft's six-phase process (Discover → Assess → Adapt → Validate → Roll out → Retire) in the [model migration guidance](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration).
 
 This guide provides a practical framework for assessing migration feasibility across six dimensions:
 
@@ -56,6 +58,7 @@ Whether the target model maintains acceptable output quality for your specific w
 - Use **LLM-as-Judge** scoring rather than similarity-only metrics.
 - Review failures by scenario: RAG, tool calling, translation, classification, structured output, and policy-sensitive prompts.
 - Include examples from your highest-risk workflows, not just generic prompts.
+- Encode business rules, tone and policies as a **[rubric evaluator](rubric-evaluation.md)** so "acceptable quality" is explicit and repeatable.
 
 See **[Evaluation Guide](evaluation-guide.md)** and **[Tracking Evaluation Metrics Across Model Migrations](cloud-eval-tracking-across-models.md)**.
 
@@ -94,8 +97,12 @@ How much the target model changes user-perceived response time and end-to-end sy
 
 | Model type | Typical expectation |
 |-----------|---------------------|
-| Standard models (for example, GPT-4.1) | Often similar latency to GPT-4o |
-| Reasoning models (GPT-5 family, o-series) | Can be **2-10x slower** because they generate reasoning before the final answer |
+| Non-reasoning models (GPT-4o, GPT-4.1) | Baseline |
+| Reasoning models (GPT-5.x, GPT-6.x) with `reasoning_effort: none` (where supported) | Closest to the baseline; OpenAI suggests starting GPT-4.x workloads on gpt-6-luna with `none` ([migrating to GPT-6 Luna](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna)) |
+| Reasoning models at `medium` or higher | Can be much slower, because they generate reasoning tokens before the final answer; latency grows with effort |
+| Models that reject `none` (gpt-6-astra, gpt-6.1-sol, gpt-6.2-*) | Always reason; measure at the lowest supported effort ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)) |
+
+> **💡 Tip:** Measure latency per `reasoning_effort` level. "Treat reasoning_effort as a tuning knob rather than the first thing you reach for when quality drops" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)).
 
 **Risk indicators**
 
@@ -141,6 +148,8 @@ Use the official **[Azure OpenAI pricing page](https://azure.microsoft.com/prici
 |----------|----------------|
 | Output-heavy workloads | Output tokens can dominate total cost |
 | Reasoning models with internal reasoning tokens | Final answers may look short while total billed output is higher |
+| Multi-turn workloads moving to GPT-5.6 or GPT-6 | `reasoning.context` defaults to `all_turns`: "expect higher token consumption on multi-turn conversations even when your code doesn't change" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)) |
+| Models launched on or after 2026-09-01 | A deployment pricing policy applies Standard premiums only to these models ([September 2026 Foundry update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-september-2026)) |
 | Long-context RAG prompts | Even small per-token changes compound quickly |
 | Multi-step agent flows | Small per-call increases multiply across tool loops |
 
@@ -149,7 +158,8 @@ Use the official **[Azure OpenAI pricing page](https://azure.microsoft.com/prici
 - Model the cost using real production traffic samples.
 - Consider a **tier-down strategy** where a newer smaller model replaces an older larger one.
 - Reserve higher-cost reasoning models for high-value scenarios only.
-- Set budget guardrails before rollout.
+- Evaluate [model router](model-router.md) (Cost or Balanced mode) for mixed workloads, or Agent Optimizer's cost optimization (preview) for Foundry agents ([Agent Optimizer](agent-optimizer.md)).
+- Set budget guardrails before rollout. Foundry cost controls (preview) block requests with HTTP 429 and `x-ms-budget-cause: budget_exceeded` ([cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls)).
 
 > **💡 Tip:** A manual migration is a good time to test whether a newer mini or nano model can replace an older larger model without unacceptable quality loss.
 
@@ -165,21 +175,22 @@ How much prompt, parameter, and application logic rewrite is required to make th
 - Test your most important system/developer prompts directly.
 - Validate schema-following, tool selection, and stop-condition behavior.
 - Inventory any logic that assumes `temperature`, `top_p`, `max_tokens`, or the `system` role.
+- Check whether you call **tools on Chat Completions**: gpt-6-astra, gpt-6.1-sol and gpt-6.2-* fail on any such request and need the Responses API ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)).
 
-See **[Key API Changes by Model Family](api-changes-by-model.md)**.
+See **[Key API Changes by Model Family](api-changes-by-model.md)** and **[Responses API Migration](responses-api-migration.md)**.
 
 **Risk indicators**
 
 | Compatibility level | Typical scenario |
 |--------------------|------------------|
-| **Low** | Same general prompting pattern and minor parameter updates, such as GPT-4o → GPT-4.1 |
-| **Medium** | Role and parameter adaptation needed, such as moving to GPT-5 with `developer` role and unsupported parameter removal |
-| **High** | Fundamental redesign needed, such as removing explicit chain-of-thought instructions or reworking prompt scaffolding for reasoning models |
+| **Low** | Same API and minor parameter updates, such as GPT-5.x → GPT-5.6 without tools, or GPT-4o → gpt-6-luna with `reasoning_effort: none` |
+| **Medium** | Role and parameter adaptation needed, such as `developer` role, `max_completion_tokens` and unsupported sampling parameter removal |
+| **High** | API or prompt redesign needed, such as moving tool calls to the Responses API for gpt-6-astra / 6.1-sol / 6.2, removing explicit chain-of-thought instructions, or reworking prompt scaffolding for reasoning models |
 
 **Suggested action if risk is high**
 
 - Budget prompt refactoring as real engineering work.
-- Test prompt variants before changing application code.
+- Test prompt variants before changing application code. For Foundry agents, [Agent Optimizer](agent-optimizer.md) generates and scores candidate instructions against your evaluators.
 - Remove brittle prompt instructions that depend on legacy model quirks.
 - Roll out by scenario rather than switching every workload at once.
 
@@ -193,8 +204,8 @@ Whether the target model can be deployed in the regions, deployment types, and c
 
 **How to evaluate it**
 
-- Check Azure AI Foundry portal or the model availability REST API for your subscription and regions.
-- Verify the required deployment type: **Standard**, **Provisioned**, or **Global Standard**.
+- Check the Microsoft Foundry portal or the [models page](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) for your subscription and regions.
+- Verify the required deployment type: **Global Standard**, **Data Zone Standard**, **Regional Standard**, **Provisioned**, **Batch** or **Priority Processing**. For example, gpt-5.6 "isn't offered for Batch or Regional Standard deployments" ([retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)).
 - Confirm quota and expected throughput, not just model visibility.
 - Identify fallback regions and measure the latency effect of cross-region routing.
 
@@ -225,7 +236,8 @@ How much useful life remains in the **target** model before you have to migrate 
 **How to evaluate it**
 
 - Check the target model on the **[Retirement Timeline](retirement-timeline.md)**.
-- Prefer models with at least **12 months** of remaining life when possible.
+- Prefer models with at least **12 months** of remaining life when possible. Standard GA models get 18 months from launch ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)), but some have less: gpt-6.1-terra retires 2027-10-26, 12 months after launch.
+- If the target has no date in the schedule yet (gpt-6.2-astra and gpt-6.2-sol as of December 2026), record the runway as "not documented" and re-check monthly.
 - Treat anything under **6 months (180 days)** as a major warning sign.
 - Factor in procurement, testing, rollout, and compliance timelines.
 
@@ -241,6 +253,7 @@ How much useful life remains in the **target** model before you have to migrate 
 
 - Avoid migrating to a target that will force another near-term migration.
 - Reassess whether a newer model family gives you more runway.
+- Consider [model router](model-router.md): the router version has its own retirement date, but new models join version 2025-11-18 without a version change.
 - Prefer a model with a longer overlap window, even if it requires slightly more prompt work.
 
 > **💡 Tip:** A migration that solves this quarter's retirement deadline but creates another deadline six months later is usually not the best path.
@@ -293,22 +306,23 @@ A simple way to operationalize this is:
 
 ## Worked Example — Contoso Customer Chatbot
 
-**Scenario:** Contoso is migrating a customer-facing chatbot from **GPT-4o** to **GPT-5.4**. The chatbot answers policy questions, summarizes support cases, and occasionally calls tools to retrieve account information.
+**Scenario:** Contoso is upgrading a customer-facing chatbot from **GPT-4o** (retiring 2027-01-14 or 2027-04-14, depending on version) to **gpt-6.2-sol**. The chatbot answers policy questions, summarizes support cases, and calls tools on Chat Completions to retrieve account information. The findings below are illustrative.
 
 | Dimension | Example finding | Rating | Suggested action |
 |-----------|-----------------|--------|------------------|
-| Quality Drift | GPT-5.4 improves difficult reasoning prompts, but two policy-answer prompts become less grounded | Yellow | Expand RAG eval set and tune grounding prompts before rollout |
-| Latency Impact | Median latency is acceptable, but P95 is materially slower during interactive chat | Red | Test GPT-5.4-mini or use GPT-5.4 only for escalated conversations |
-| Cost Delta | Cost per conversation rises because answers are longer and reasoning adds output overhead | Yellow | Compare against GPT-5.4-mini and use routing by conversation type |
-| Prompt Compatibility | `system` role and unsupported parameters need refactoring; chain-of-thought instructions should be removed | Yellow | Update prompts and API parameters before application testing |
-| Capacity & Regional Availability | Primary region supports the model, but the secondary DR region does not yet | Red | Delay broad rollout or select a target with dual-region coverage |
-| Retirement Runway | GPT-5.4 offers strong runway into 2027 | Green | No action needed |
+| Quality Drift | gpt-6.2-sol improves difficult reasoning prompts, but two policy-answer prompts become less grounded | Yellow | Expand the RAG eval set, add a policy rubric and tune grounding prompts before rollout |
+| Latency Impact | gpt-6.2-sol rejects `reasoning_effort: none`; P95 at `low` is materially slower during interactive chat | Red | Test gpt-6-luna with `none` for interactive turns; keep gpt-6.2-sol for escalations |
+| Cost Delta | Cost per conversation rises because reasoning adds output tokens | Yellow | Compare against gpt-6-luna and model router (Balanced) on the same dataset |
+| Prompt Compatibility | Tool calls fail on Chat Completions with gpt-6.2; `system` role and sampling parameters need refactoring | Red | Move tool calls to the Responses API (or use `call_model()`), then retest |
+| Capacity & Regional Availability | Primary and DR regions both offer Global Standard and Data Zone Standard | Green | Confirm quota for side-by-side testing |
+| Retirement Runway | gpt-6.2-sol has no retirement date in the schedule yet | Yellow | Record as "not documented"; gpt-6-luna retires 2028-03-11 |
 
-**Assessment outcome:** Because Contoso has **2 Red** dimensions, GPT-5.4 is not yet the best default migration target for this chatbot. A better path may be:
+**Assessment outcome:** Because Contoso has **2 Red** dimensions, gpt-6.2-sol is not yet the best default target for this chatbot. A better path may be:
 
-1. Test **GPT-5.4-mini** as the primary interactive model.
-2. Reserve **GPT-5.4** for complex escalations.
-3. Re-run the scorecard after prompt updates and region planning.
+1. Test **gpt-6-luna** with `reasoning_effort: none` as the primary interactive model (it still supports tools on Chat Completions with `none`).
+2. Reserve **gpt-6.2-sol** for complex escalations, after moving its tool calls to the Responses API.
+3. Evaluate **model router** against both on the same golden dataset.
+4. Re-run the scorecard after prompt updates.
 
 This is exactly why a feasibility assessment matters: the “best” model on paper is not always the best fit for the workload.
 

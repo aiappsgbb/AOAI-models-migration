@@ -20,12 +20,15 @@ When referencing real customer feedback or scenarios, **always generalize**: "En
 
 ```
 README.md                     # Concise index + quick-start (deep content → docs/)
-docs/                         # Standalone deep-dive guides, cross-linked
+docs/                         # Standalone deep-dive guides, cross-linked (incl. Responses API,
+                              #   model router, rubric evaluation, Agent Optimizer)
 data/                         # Pre-built golden datasets (JSONL)
 src/                          # Reusable Python modules
-  config.py                   #   Model family helpers (is_v1, is_reasoning, etc.)
-  clients.py                  #   Client factory, call_model() with auto-adaptation
-  evaluate/                   #   Evaluation framework (core, foundry, local, scenarios)
+  config.py                   #   Capability registry (ModelInfo, get_model_info, needs_responses_api)
+  clients.py                  #   create_client(), call_model() with Responses API auto-routing
+  pii.py                      #   PII redaction for production-derived datasets
+  evaluate/                   #   Evaluation framework (core, custom, foundry, local, scenarios)
+tests/                        # Offline unit tests (pytest), no Azure calls
 samples/
   rag_pipeline/               # Self-contained RAG migration demo
 model_migration_eval/         # Web UI for visual comparison (OUT OF SCOPE for most changes)
@@ -44,7 +47,9 @@ model_migration_eval/         # Web UI for visual comparison (OUT OF SCOPE for m
 - **Naming**: `_private_helper()` prefix for internal functions; `UPPER_SNAKE_CASE` for constants; descriptive variable names
 - **Error handling**: catch specific exceptions, provide actionable error messages with context
 - **Auth**: default to Entra ID (`DefaultAzureCredential`); API key only as fallback
-- **Client selection**: `AzureOpenAI` for legacy models (GPT-4o), `OpenAI` with `/openai/v1/` base URL for v1 models (GPT-4.1+)
+- **Client selection**: `OpenAI` with a `/openai/v1/` base URL (no `api-version`) is the default for all current models (GPT-4.1+, GPT-5.x, GPT-6.x, model router); `AzureOpenAI` only for legacy models kept on the classic surface (gpt-4o, gpt-4o-mini, embeddings). Use `create_client()` and `call_model()`, which adapts parameters and routes to the Responses API when Chat Completions can't serve the request
+- **Model facts**: add or change model capabilities only in the `src/config.py` registry, with an official source; default judge is `DEFAULT_EVAL_MODEL` (`gpt-6-luna`)
+- **Tests**: run `pytest` (offline) after changing `src/`
 
 ---
 
@@ -57,7 +62,7 @@ model_migration_eval/         # Web UI for visual comparison (OUT OF SCOPE for m
   - `> **💡 Tip:**` — best practices
   - `> **📝 Note:**` — clarifications
 - **Diagrams**: use Mermaid (renders on GitHub) — no ASCII art
-- **Dates**: always include "Last verified: Month YYYY" at the top; link to [official Azure OpenAI retirements page](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/concepts/model-retirements) as authoritative source
+- **Dates**: always include "Last verified: Month YYYY" at the top; link to the official [model retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) and [retirements policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) as authoritative sources; when official sources conflict, state both and keep the claim unconfirmed
 - **No bold cost claims or specific pricing** — these change frequently; link to official pricing pages instead
 
 ---

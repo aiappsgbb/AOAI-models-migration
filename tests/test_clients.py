@@ -289,3 +289,72 @@ def test_create_client_api_key():
                            api_key="placeholder-key")
     assert isinstance(client, OpenAI)
     assert client.api_key == "placeholder-key"
+
+
+# -- Gateway support (APIM) ----------------------------------------------------
+
+def test_create_client_gateway_base_url_from_env(monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_BASE_URL", "https://contoso-apim.azure-api.net/models/")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "gw-key")
+    monkeypatch.delenv("AZURE_OPENAI_ENDPOINT", raising=False)
+    client = create_client("gpt-6-luna")
+    assert str(client.base_url) == "https://contoso-apim.azure-api.net/models/"
+    assert client.api_key == "gw-key"
+    assert client.default_headers["api-key"] == "gw-key"
+
+
+def test_create_client_explicit_key_sends_api_key_header(monkeypatch):
+    monkeypatch.delenv("AZURE_OPENAI_BASE_URL", raising=False)
+    client = create_client("gpt-6.2-sol", endpoint="https://contoso.openai.azure.com",
+                           api_key="k1", default_headers={"x-trace": "1"})
+    assert client.default_headers["api-key"] == "k1"
+    assert client.default_headers["x-trace"] == "1"
+
+
+def test_create_client_without_gateway_keeps_entra(fake_token, monkeypatch):
+    monkeypatch.delenv("AZURE_OPENAI_BASE_URL", raising=False)
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "ignored-without-gateway")
+    client = create_client("gpt-6-luna", endpoint="https://contoso.openai.azure.com")
+    assert "api-key" not in client.default_headers
+    assert fake_token == [clients.V1_TOKEN_SCOPE]
+
+
+class _HttpError(Exception):
+    def __init__(self, msg, body):
+        super().__init__(msg)
+        self.status_code = 404
+        self.body = body
+
+
+def test_gateway_route_not_found_is_not_deployment_not_found():
+    client = MagicMock()
+    client.chat.completions.create.side_effect = _HttpError(
+        "Error code: 404 - Resource not found", {"statusCode": 404, "message": "Resource not found"})
+    with pytest.raises(RuntimeError, match="Route not found.*AZURE_OPENAI_BASE_URL"):
+        call_model(client, "gpt-6-luna", MESSAGES)
+
+
+def test_deployment_not_found_from_body():
+    client = MagicMock()
+    client.chat.completions.create.side_effect = _HttpError(
+        "Error code: 404", {"error": {"code": "DeploymentNotFound", "message": "Resource not found"}})
+    with pytest.raises(RuntimeError, match="Deployment 'gpt-6-luna' not found"):
+        call_model(client, "gpt-6-luna", MESSAGES)
+
+
+def test_classification_uses_model_name_not_deployment():
+    client = MagicMock()
+    call_model(client, "model-router", MESSAGES, deployment="mr-prod", temperature=0.2)
+    kwargs = client.chat.completions.create.call_args.kwargs
+    assert kwargs["model"] == "mr-prod"
+    assert kwargs["temperature"] == 0.2  # classified as model-router, not unknown
+
+
+@pytest.mark.parametrize("model", ["gpt-6.2-sol", "gpt-6-astra"])
+def test_effort_none_never_sent_where_live_rejected(model):
+    # Live smoke test: these models reject reasoning_effort="none" on Chat Completions.
+    client = MagicMock()
+    call_model(client, model, MESSAGES, reasoning_effort="none", temperature=0.0)
+    kwargs = client.chat.completions.create.call_args.kwargs
+    assert kwargs["reasoning_effort"] == "low"
+    assert "temperature" not in kwargs

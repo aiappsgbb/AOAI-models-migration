@@ -92,9 +92,9 @@ Upload your eval data to Microsoft Foundry and run evaluations in the cloud with
 from src.evaluate.foundry import FoundryEvalsClient
 
 foundry = FoundryEvalsClient()
-results = foundry.evaluate_cloud(
+results = foundry.evaluate_comparison(
     report,
-    evaluators=["coherence", "fluency", "relevance"]
+    metrics=["coherence", "fluency", "relevance"],
 )
 ```
 
