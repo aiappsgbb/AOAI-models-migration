@@ -472,3 +472,20 @@ def test_generic_404_is_not_called_deployment_not_found():
     client.chat.completions.create.side_effect = _HttpError("Error code: 404", {"error": {}})
     with pytest.raises(RuntimeError, match=r"^Not found \(404\)"):
         call_model(client, "gpt-4.1", MESSAGES)
+
+
+def test_call_model_clamps_to_documented_max_output():
+    client = MagicMock()
+    call_model(client, "gpt-4o-2024-11-20", MESSAGES, max_tokens=25_000)
+    assert client.chat.completions.create.call_args.kwargs["max_tokens"] == 16_384
+    assert clients.effective_max_tokens("gpt-4o", 25_000) == 4_096
+    assert clients.effective_max_tokens("gpt-6.2-sol", 300_000) == 128_000
+    assert clients.effective_max_tokens("model-router", 300_000) == 300_000  # undocumented
+
+
+def test_usage_keeps_cache_write_tokens():
+    resp = _responses_output(text="ok")
+    resp.usage.input_tokens_details = SimpleNamespace(cached_tokens=1, cache_write_tokens=9)
+    client = MagicMock()
+    client.responses.create.return_value = resp
+    assert call_model(client, "gpt-6.2-sol", MESSAGES, api="responses").usage.cache_write_tokens == 9

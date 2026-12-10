@@ -209,6 +209,7 @@ class Usage:
     total_tokens: int = 0
     reasoning_tokens: int = 0
     cached_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass
@@ -277,6 +278,7 @@ def _normalize_responses(response: Any) -> NormalizedResponse:
             total_tokens=_get(raw_usage, "total_tokens", 0) or 0,
             reasoning_tokens=_get(details, "reasoning_tokens", 0) or 0,
             cached_tokens=_get(in_details, "cached_tokens", 0) or 0,
+            cache_write_tokens=_get(in_details, "cache_write_tokens", 0) or 0,
         )
 
     return NormalizedResponse(
@@ -352,14 +354,35 @@ def effective_max_tokens(
 ) -> int:
     """Token cap ``call_model`` would actually send for this model and effort.
 
-    Useful to give both sides of an A/B comparison the same cap.
+    Applies the reasoning floor, then the model's documented max output.
     """
     floor = REASONING_MIN_OUTPUT_TOKENS if min_reasoning_tokens is None else min_reasoning_tokens
     info = get_model_info(model_name)
     effort = adapt_reasoning_effort(info, reasoning_effort)
     if floor and _needs_reasoning_floor(info, effort):
-        return max(max_tokens, floor)
+        max_tokens = max(max_tokens, floor)
+    return clamp_to_model_max(info, max_tokens)
+
+
+def clamp_to_model_max(info: ModelInfo, max_tokens: int) -> int:
+    """Cap a token limit at the model's documented max output (if documented)."""
+    if info.max_output_tokens is not None and max_tokens > info.max_output_tokens:
+        return info.max_output_tokens
     return max_tokens
+
+
+def _apply_model_max(info: ModelInfo, params: dict[str, Any]) -> None:
+    for key in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+        value = params.get(key)
+        if isinstance(value, int):
+            capped = clamp_to_model_max(info, value)
+            if capped != value:
+                _warn_once(
+                    (info.name, "model-max"),
+                    "Capping %s from %d to %d (documented max output of '%s').",
+                    key, value, capped, info.name,
+                )
+                params[key] = capped
 
 
 def _apply_reasoning_budget(
@@ -626,6 +649,8 @@ def call_model(
         min_reasoning_tokens: Floor for the token cap on reasoning models when
             the effort isn't "none" (default 25,000, per Learn guidance).
             ``0`` or ``None`` disables it. See ``effective_max_tokens``.
+            Token caps are always clamped to the model's documented max output
+            (``ModelInfo.max_output_tokens``).
 
     Raises:
         NotImplementedError: ``stream=True`` on the Responses path.
@@ -638,6 +663,7 @@ def call_model(
     effort = adapt_reasoning_effort(info, reasoning_effort)
     params = dict(params)
     _apply_reasoning_budget(info, params, effort, min_reasoning_tokens or 0)
+    _apply_model_max(info, params)
 
     use_responses = api == "responses" or (
         api == "auto" and needs_responses_api(model_name, bool(tools), effort)

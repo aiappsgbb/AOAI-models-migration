@@ -154,7 +154,7 @@ print(resp.choices[0].message.content)
 - `reasoning.context` (`auto` / `current_turn` / `all_turns`): default `all_turns` on 5.6 and 6 → "expect higher token consumption on multi-turn conversations even when your code doesn't change". Set `current_turn` to keep earlier behavior.
 - `reasoning.mode` (`standard`/`pro`): Responses only; documented for gpt-5.6, GPT-6 support unconfirmed (in-page conflict).
 - `phase` (`commentary`/`final_answer`): recommended for gpt-5.4/5.5 on Responses.
-- GPT-6.2: `prompt_cache_options.ttl` (`"30m"` default, `"12h"` opt-in on Standard) replaces `prompt_cache_retention`; output is more concise, revisit "be concise" instructions.
+- From GPT-5.6: `prompt_cache_options.ttl` (`"30m"` default, `"12h"` on supported Responses and Decisions API deployments) replaces `prompt_cache_retention`. GPT-6.2: output is more concise, revisit "be concise" instructions.
 - Context: GPT-5.5+ 1,050,000 tokens (922,000 input, 128,000 output). Reserve ≥ 25,000 tokens for reasoning + output and check `status: incomplete`.
 - Roles: `developer` works like `system`; never send both in one request.
 
@@ -163,7 +163,7 @@ print(resp.choices[0].message.content)
 - Prompts: revisit "be concise" (GPT-6.2 is more concise by default); control length with `verbosity` instead of length instructions; drop step-by-step scaffolding for reasoning models ("they don't need you to prescribe every intermediate step"; give goal, constraints, output contract); put stable instructions first in one `developer` message for caching.
 - Cache: treat it as cold on the new model/deployment; re-baseline cost and latency after warm-up and record `cached_tokens` (plus `cache_write_tokens` on GPT-5.6+ Standard, where cache writes can be charged). Cross-model cache reuse isn't documented.
 - PTU: no auto-upgrade; ensure target quota first. "Reasoning tokens are billed as output tokens": size from the candidate's measured `output_tokens`. GPT-6 and newer use normalized-token PTU sizing (cached input and cache writes count). Multi-turn: `all_turns` default raises billed tokens.
-- Batch: gpt-5.6 isn't offered for Batch; GPT-6.x Batch availability on Azure is **not documented** (the Batch tables list models up to gpt-5.4 / gpt-5.4-mini).
+- Batch: gpt-5.6 isn't offered for Batch; GPT-6.x Batch availability on Azure is **not documented** (the Batch tables list models up to gpt-5.5).
 - Detail and sources: [`docs/migration-paths.md`](../../../docs/migration-paths.md#prompt-migration-checklist).
 
 > **📝 Note — sampling parameters on GPT-6 conflict:** the GPT-6 feature table marks `temperature`/`top_p`/`logprobs` supported; the same page's "Unsupported parameters" section says only GPT-6 Astra supports them; OpenAI's GPT-6.2 guide says omit them. This repo omits them on every reasoning model.
@@ -208,7 +208,7 @@ print(final.output_text)
 ```
 
 - Pass reasoning items back with `previous_response_id`, or replay all output items; with `store=false`, `encrypted_content` is returned by default.
-- `store` defaults to `True` (v1 REST reference): "By default, response data is retained for 30 days" and can be deleted by ID; `store=false` "isn't a blanket guarantee of zero retention" ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
+- Responses are stored by default: "By default, response data is retained for 30 days" and can be deleted by ID; `store=false` "isn't a blanket guarantee of zero retention" ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
 - Switching models mid-conversation (canary, rollback): starting with GPT-6.2, reasoning items are dropped after "certain model changes (including downgrades)" (OpenAI GPT-6.2 guide); Learn only says compatible reasoning items are reused. Cross-model reuse of `previous_response_id` / encrypted reasoning isn't documented: test it, or pin a conversation to one model.
 - Behind a gateway (APIM): tool calls go to `/responses`; if the gateway exposes only chat/completions, GPT-6.x tool calls fail with 404. Expose `/openai/v1/responses` and set `AZURE_OPENAI_BASE_URL`.
 - GPT-6.2 appends top-level `instructions` after `input`: put stable instructions in a `developer` message at the start of `input`.

@@ -153,7 +153,7 @@ All from [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how
 | `verbosity` | `low`, `medium`, `high` | Reasoning models (check the per-model feature tables on the page) | Controls how much the model writes. |
 | `phase` | `commentary`, `final_answer` | Recommended for gpt-5.5 and gpt-5.4 on Responses | "omitting it can cause the model to treat a preamble as the final answer and stop early". |
 | `configuration_update` | — | OpenAI API | Raises reasoning effort mid-conversation and "preserves the original prompt prefix for prompt caching" ([OpenAI reasoning guide](https://developers.openai.com/api/docs/guides/reasoning)). Not confirmed on Azure in the sources used here. |
-| `prompt_cache_options.ttl` | `"30m"` (default), `"12h"` | GPT-6.2 on Standard deployments | Opt-in 12-hour cache writes ([GPT-6.2 announcement](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-2-astra-and-gpt-6-2-sol-now-generally-available-in-microsoft-foundry/4574122)); replaces `prompt_cache_retention` ([OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model)). |
+| `prompt_cache_options.ttl` | `"30m"` (default), `"12h"` | GPT-5.6 and later, on supported Responses and Decisions API deployments ([prompt caching](https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching)) | Opt-in 12-hour cache writes ([GPT-6.2 announcement](https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/gpt-6-2-astra-and-gpt-6-2-sol-now-generally-available-in-microsoft-foundry/4574122)); replaces `prompt_cache_retention` ([OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model)). |
 
 ## Context Windows and Token Budgets
 

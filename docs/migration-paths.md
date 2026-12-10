@@ -82,7 +82,7 @@ Use hard constraints first, then evaluate the remaining candidates on your own d
 
 | Your constraint | Candidates | Why (source) |
 |---|---|---|
-| GPT-4.x workload, want the closest behavior | `gpt-6-luna` with `none` (retires 2028-03-11; no Provisioned option, see [PTU](#provisioned-ptu-deployments)); `gpt-5.1` (official gpt-4o replacement, defaults to `none`) only as a short bridge: it retires 2027-07-13 | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule); [OpenAI Luna guide](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna) |
+| GPT-4.x workload, want the closest behavior | `gpt-6-luna` with `none` (retires 2028-03-11; Provisioned: sources disagree, see [PTU](#provisioned-ptu-deployments)); `gpt-5.1` (official gpt-4o replacement, defaults to `none`) only as a short bridge: it retires 2027-07-13 | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule); [OpenAI Luna guide](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna) |
 | Tools on **Chat Completions**, no API migration yet | `gpt-5.6-*` (effort omitted or `none`); `gpt-6-sol`, `gpt-6-luna`, `gpt-6.1-terra` with `reasoning_effort: none` | [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) |
 | Tools on **Responses API** | Any GPT-5.x / GPT-6.x; required for gpt-6-astra, gpt-6.1-sol, gpt-6.2-* | [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) |
 | Replace o-series | `gpt-5.6-sol` (o1/o3 family), `gpt-5.6-terra` (o3-mini/o4-mini) | [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) |
@@ -168,7 +168,7 @@ Only items the official pages document:
 
 ### Batch Deployments
 
-gpt-5.6 "isn't offered for Batch" (footnote ⁴). Batch availability for GPT-6.x on Azure is **not documented**: the [Global and Data Zone Batch availability tables](https://learn.microsoft.com/azure/foundry/openai/how-to/batch) (updated 2026-06-05) list models up to gpt-5.4 and gpt-5.4-mini. Batch deployments migrate side by side ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
+gpt-5.6 "isn't offered for Batch" (footnote ⁴). Batch availability for GPT-6.x on Azure is **not documented**: the [Global and Data Zone Batch availability tables](https://learn.microsoft.com/azure/foundry/openai/how-to/batch) (updated 2026-06-05) list models up to gpt-5.5. Batch deployments migrate side by side ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
 
 ---
 

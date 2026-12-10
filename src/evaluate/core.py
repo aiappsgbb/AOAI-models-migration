@@ -16,9 +16,10 @@ from src.clients import (
     REASONING_MIN_OUTPUT_TOKENS,
     call_model,
     create_client,
+    clamp_to_model_max,
     effective_max_tokens,
 )
-from src.config import resolve_eval_model
+from src.config import get_model_info, resolve_eval_model
 
 # Judge defaults: gpt-6-luna with reasoning_effort "none" (OpenAI's GPT-4.x →
 # GPT-6 Luna guide recommends starting at none). The token budget leaves room
@@ -377,7 +378,9 @@ class MigrationEvaluator:
             max_tokens: Output cap for source and target calls.
             min_reasoning_tokens: Floor applied when either side is a reasoning
                 model with effort other than "none" (default 25,000). To avoid
-                A/B skew, the same resulting cap is used for both sides.
+                A/B skew, the same requested cap is used for both sides, then
+                each side is clamped to its model's documented max output (a cap
+                is a ceiling, e.g. gpt-4o stays within 4,096/16,384).
                 ``0``/``None`` disables the floor.
         """
         self.source_model = source_model
@@ -401,13 +404,16 @@ class MigrationEvaluator:
         self.target_verbosity = target_verbosity
         self.max_tokens = max_tokens
         self.min_reasoning_tokens = min_reasoning_tokens
-        # One cap for both sides, so the reasoning-token floor can't skew the A/B.
+        # Same requested cap for both sides (so the reasoning-token floor can't
+        # skew the A/B), then each side is clamped to its documented max output.
         self.output_cap = max(
             effective_max_tokens(source_model, max_tokens, source_reasoning_effort,
                                  min_reasoning_tokens or 0),
             effective_max_tokens(target_model, max_tokens, target_reasoning_effort,
                                  min_reasoning_tokens or 0),
         )
+        self.source_output_cap = self.output_cap_for(source_model)
+        self.target_output_cap = self.output_cap_for(target_model)
 
         # Accept file path (str) or list of TestCase objects
         if isinstance(test_cases, str):
@@ -419,6 +425,10 @@ class MigrationEvaluator:
         self.source_client = create_client(source_model, endpoint, api_key)
         self.target_client = create_client(target_model, endpoint, api_key)
         self.judge_client = create_client(self.judge_model, endpoint, api_key)
+
+    def output_cap_for(self, model_name: str) -> int:
+        """Shared output cap, clamped to ``model_name``'s documented max output."""
+        return clamp_to_model_max(get_model_info(model_name), self.output_cap)
 
     def _call_source(self, test_case: TestCase) -> str:
         """Call source model with a test case."""
@@ -433,7 +443,7 @@ class MigrationEvaluator:
             deployment=self.source_deployment,
             reasoning_effort=self.source_reasoning_effort,
             verbosity=self.source_verbosity,
-            max_tokens=self.output_cap,
+            max_tokens=self.source_output_cap,
             min_reasoning_tokens=0,
             temperature=0.0,
         )
@@ -452,7 +462,7 @@ class MigrationEvaluator:
             deployment=self.target_deployment,
             reasoning_effort=self.target_reasoning_effort,
             verbosity=self.target_verbosity,
-            max_tokens=self.output_cap,
+            max_tokens=self.target_output_cap,
             min_reasoning_tokens=0,
             temperature=0.0,
         )

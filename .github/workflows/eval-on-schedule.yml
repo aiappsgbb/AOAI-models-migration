@@ -48,7 +48,8 @@ jobs:
       RAG_TARGET_MODEL: ${{ matrix.target }}
       RAG_EMBEDDING_MODEL: 'text-embedding-3-large'
       RAG_REPHRASER_MODEL: 'gpt-4o-mini'
-      RAG_JUDGE_MODEL: 'gpt-4o'
+      RAG_JUDGE_MODEL: 'gpt-6-luna'
+      EVAL_MODEL: 'gpt-6-luna'
 
     steps:
       - uses: actions/checkout@v4

@@ -69,6 +69,9 @@ class ModelInfo:
     is_o_series: bool = False
     is_router: bool = False
     supports_verbosity: bool = False
+    # Documented maximum output tokens (Learn, "Models sold directly by Azure").
+    # None = not documented; no cap applied.
+    max_output_tokens: int | None = None
     known: bool = True
     notes: str = ""
 
@@ -99,10 +102,17 @@ _E_NONE_MAX = ("none", "low", "medium", "high", "xhigh", "max")
 _E_NO_NONE_MAX = ("low", "medium", "high", "xhigh", "max")
 
 
-def _legacy(name: str, family: str, retire: str | None, repl: str | None, uses_v1: bool) -> ModelInfo:
+_OUT_128K = 128_000
+_OUT_100K = 100_000
+
+
+def _legacy(
+    name: str, family: str, retire: str | None, repl: str | None, uses_v1: bool,
+    max_out: int | None = None,
+) -> ModelInfo:
     return ModelInfo(
         name=name, family=family, uses_v1=uses_v1, lifecycle="deprecated",
-        retirement_date=retire, replacement=repl,
+        retirement_date=retire, replacement=repl, max_output_tokens=max_out,
     )
 
 
@@ -119,6 +129,7 @@ def _reasoning(
     o_series: bool = False,
     verbosity: bool = True,
     omitted_ok: bool = False,
+    max_out: int | None = _OUT_128K,
     notes: str = "",
 ) -> ModelInfo:
     # F55 CONFLICT (fonti.md): the GPT-6 feature table marks temperature/top_p/logprobs
@@ -131,7 +142,8 @@ def _reasoning(
         tools_on_chat_completions=tools, chat_tools_allow_omitted_effort=omitted_ok,
         sampling_params_supported=False,
         lifecycle=lifecycle, retirement_date=retire, replacement=repl,
-        is_o_series=o_series, supports_verbosity=verbosity, notes=notes,
+        is_o_series=o_series, supports_verbosity=verbosity, max_output_tokens=max_out,
+        notes=notes,
     )
 
 
@@ -140,11 +152,13 @@ _REGISTRY_LIST: list[ModelInfo] = [
     # gpt-4o keeps the classic AzureOpenAI client in this toolkit to show the
     # before/after of a migration; it also works on the v1 endpoint.
     # Earliest date shown (version 2024-05-13); 2024-08-06 and 2024-11-20 retire 2027-04-14.
-    _legacy("gpt-4o", "gpt-4o", "2027-01-14", "gpt-5.1", uses_v1=False),
-    _legacy("gpt-4o-mini", "gpt-4o", "2027-04-14", None, uses_v1=False),
-    _legacy("gpt-4.1", "gpt-4.1", "2027-04-14", None, uses_v1=True),
-    _legacy("gpt-4.1-mini", "gpt-4.1", "2027-04-14", None, uses_v1=True),
-    _legacy("gpt-4.1-nano", "gpt-4.1", "2027-04-14", None, uses_v1=True),
+    # Max output: gpt-4o 2024-05-13 = 4,096; 2024-08-06 / 2024-11-20 = 16,384.
+    # Unversioned "gpt-4o" uses the smallest documented value (see _VERSION_MAX_OUTPUT).
+    _legacy("gpt-4o", "gpt-4o", "2027-01-14", "gpt-5.1", uses_v1=False, max_out=4_096),
+    _legacy("gpt-4o-mini", "gpt-4o", "2027-04-14", None, uses_v1=False, max_out=16_384),
+    _legacy("gpt-4.1", "gpt-4.1", "2027-04-14", None, uses_v1=True, max_out=32_768),
+    _legacy("gpt-4.1-mini", "gpt-4.1", "2027-04-14", None, uses_v1=True, max_out=32_768),
+    _legacy("gpt-4.1-nano", "gpt-4.1", "2027-04-14", None, uses_v1=True, max_out=32_768),
     # -- GPT-5 ----------------------------------------------------------------------
     _reasoning("gpt-5", "gpt-5", _E_GPT5, "2027-02-09"),
     _reasoning("gpt-5-mini", "gpt-5", _E_GPT5, "2027-07-13"),
@@ -191,12 +205,14 @@ _REGISTRY_LIST: list[ModelInfo] = [
     ModelInfo(
         name="gpt-chat-latest", family="gpt-chat-latest", is_reasoning=True,
         reasoning_efforts=(), sampling_params_supported=False, lifecycle="preview",
+        max_output_tokens=16_384,  # smallest across snapshots; see _VERSION_MAX_OUTPUT
         notes="Fixed reasoning level; reasoning_effort can't be set. "
               "Each snapshot has its own retirement date.",
     ),
     # -- Retired chat models (retired 2026-06-29, replaced by gpt-chat-latest) ------------
     *[
         ModelInfo(name=n, family="gpt-5-chat", sampling_params_supported=False,
+                  max_output_tokens=16_384,
                   lifecycle="retired_or_retiring", retirement_date="2026-06-29",
                   replacement="gpt-chat-latest")
         for n in ("gpt-5-chat", "gpt-5.1-chat", "gpt-5.2-chat", "gpt-5.3-chat")
@@ -204,19 +220,19 @@ _REGISTRY_LIST: list[ModelInfo] = [
     # -- o-series and codex-mini (retirement date 2026-11-19 / 2026-11-17) --------------
     *[
         _reasoning(n, "o-series", _E_LMH, "2026-11-19", lifecycle="retired_or_retiring",
-                   repl="gpt-5.6-sol", o_series=True, verbosity=False)
+                   repl="gpt-5.6-sol", o_series=True, verbosity=False, max_out=_OUT_100K)
         for n in ("o1", "o1-pro", "o3", "o3-pro", "o3-deep-research")
     ],
     *[
         _reasoning(n, "o-series", _E_LMH, "2026-11-19", lifecycle="retired_or_retiring",
-                   repl="gpt-5.6-terra", o_series=True, verbosity=False)
+                   repl="gpt-5.6-terra", o_series=True, verbosity=False, max_out=_OUT_100K)
         for n in ("o3-mini", "o4-mini")
     ],
     _reasoning("o1-mini", "o-series", (), None, o_series=True, verbosity=False,
-               lifecycle="unknown",
+               lifecycle="unknown", max_out=65_536,
                notes="Lifecycle not documented in the retirement schedule."),
     _reasoning("codex-mini", "codex-mini", _E_LMH, "2026-11-17",
-               lifecycle="retired_or_retiring", verbosity=False),
+               lifecycle="retired_or_retiring", verbosity=False, max_out=_OUT_100K),
     # -- Model router ------------------------------------------------------------------
     # Router drops optional parameters the selected model doesn't support (Learn,
     # model-router concepts), so sampling params can be passed through.
@@ -240,6 +256,14 @@ _REGISTRY_LIST: list[ModelInfo] = [
 MODEL_REGISTRY: dict[str, ModelInfo] = {m.name: m for m in _REGISTRY_LIST}
 
 _DATE_SUFFIX = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+
+# Documented max output for specific versions that differ from the family entry.
+_VERSION_MAX_OUTPUT: dict[str, int] = {
+    "gpt-4o-2024-08-06": 16_384,
+    "gpt-4o-2024-11-20": 16_384,
+    "gpt-chat-latest-2026-08-06": _OUT_128K,
+    "gpt-chat-latest-2026-10-07": _OUT_128K,
+}
 _warned_unknown: set[str] = set()
 
 
@@ -273,7 +297,10 @@ def get_model_info(model: str) -> ModelInfo:
         return MODEL_REGISTRY[key]
     base = _DATE_SUFFIX.sub("", key)
     if base in MODEL_REGISTRY:
-        return replace(MODEL_REGISTRY[base], name=key)
+        info = replace(MODEL_REGISTRY[base], name=key)
+        if key in _VERSION_MAX_OUTPUT:
+            info = replace(info, max_output_tokens=_VERSION_MAX_OUTPUT[key])
+        return info
     candidates = [n for n in MODEL_REGISTRY if base.startswith(n + "-")]
     if candidates:
         return replace(MODEL_REGISTRY[max(candidates, key=len)], name=key)
@@ -367,11 +394,18 @@ def resolve_eval_model() -> tuple[str, str]:
     deployment = os.getenv("EVAL_MODEL_DEPLOYMENT") or None
     model = os.getenv("EVAL_MODEL") or None
     if model is None:
-        model = (
-            deployment
-            if deployment and (deployment.strip().lower() in MODEL_REGISTRY)
-            else DEFAULT_EVAL_MODEL
-        )
+        if deployment and deployment.strip().lower() in MODEL_REGISTRY:
+            model = deployment
+        else:
+            model = DEFAULT_EVAL_MODEL
+            if deployment and deployment not in _warned_unknown:
+                _warned_unknown.add(deployment)
+                logger.warning(
+                    "EVAL_MODEL_DEPLOYMENT='%s' isn't a registered model name and EVAL_MODEL "
+                    "is unset: assuming the judge is %s. Set EVAL_MODEL to the judge's model "
+                    "id so its capabilities are right.",
+                    deployment, DEFAULT_EVAL_MODEL,
+                )
     return model, deployment or model
 
 DEPLOYMENT_ENV_VARS: dict[str, str] = {

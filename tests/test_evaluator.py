@@ -1,6 +1,6 @@
 """Offline tests: MigrationEvaluator builds all clients via create_client and keeps auth settings."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from src.evaluate.core import MigrationEvaluator
 from src.evaluate.core import TestCase as Case
@@ -25,8 +25,6 @@ def test_evaluator_clients_and_run_single_keep_endpoint_and_key():
 
 
 def test_per_side_effort_and_shared_output_cap():
-    from unittest.mock import MagicMock
-
     with patch("src.evaluate.core.create_client", return_value=MagicMock()):
         ev = MigrationEvaluator("gpt-4.1", "gpt-6.2-sol", [Case(prompt="hi")],
                                 judge_model="gpt-6-luna", target_reasoning_effort="low",
@@ -60,3 +58,36 @@ def test_relevance_prompt_includes_instructions_and_does_not_penalise_terse_labe
     assert "do not penalise brevity" in prompt
     assert '{"category": "billing_inquiry"}' in prompt
     assert "{instructions}" not in prompt
+
+
+def _capture_caps(evaluator_cls, call_method, **kwargs):
+    with patch("src.evaluate.core.create_client", return_value=MagicMock()):
+        ev = evaluator_cls(source_model="gpt-4o", target_model="gpt-6.2-sol",
+                           test_cases=[Case(prompt="hi", tools=[])], judge_model="gpt-6-luna",
+                           **kwargs)
+    module = evaluator_cls.__module__
+    with patch(f"{module}.call_model") as cm:
+        cm.return_value.choices = [MagicMock(message=MagicMock(content="X", tool_calls=None),
+                                             finish_reason="stop")]
+        call_method(ev, "gpt-4o")
+        call_method(ev, "gpt-6.2-sol")
+    return [c.kwargs["max_tokens"] for c in cm.call_args_list]
+
+
+def test_gpt4o_source_is_capped_at_documented_max_output():
+    caps = _capture_caps(MigrationEvaluator, lambda ev, m: (
+        ev._call_source(Case(prompt="hi")) if m == "gpt-4o" else ev._call_target(Case(prompt="hi"))))
+    assert caps == [4_096, 25_000]
+
+
+def test_classification_and_tool_calling_paths_cap_gpt4o():
+    from src.evaluate.scenarios.classification import ClassificationEvaluator
+    from src.evaluate.scenarios.tool_calling import ToolCallingEvaluator
+
+    caps = _capture_caps(ClassificationEvaluator,
+                         lambda ev, m: ev._classify(MagicMock(), m, Case(prompt="hi")))
+    assert caps == [4_096, 25_000]
+    caps = _capture_caps(ToolCallingEvaluator,
+                         lambda ev, m: ev._call_with_tools(MagicMock(), m, Case(prompt="hi", tools=[])))
+    assert caps == [4_096, 25_000]
+

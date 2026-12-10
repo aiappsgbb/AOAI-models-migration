@@ -223,7 +223,7 @@ final = client.responses.create(
 
 - Stored responses: "By default, response data is retained for 30 days." You can delete a stored response by ID ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)). `previous_response_id` and background mode ("Background mode requires store=true") depend on stored responses.
 - `store=false` (stateless): your application keeps the output items, including encrypted reasoning items, and replays them; "Don't use previous_response_id for an unstored response." "Setting store=false isn't a blanket guarantee of zero retention across every service process"; see [Data, privacy, and security for Azure OpenAI](https://learn.microsoft.com/azure/foundry/responsible-ai/openai/data-privacy) ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)).
-- Default: the [v1 REST reference](https://learn.microsoft.com/azure/ai-foundry/openai/reference-preview-latest#create-response) lists `store` ("Whether to store the generated model response for later retrieval via API") with default **True**. So a migrated call stores responses unless you send `store=False`. Decide this per workload and set it explicitly.
+- Default: "By default, response data is retained for 30 days" ([Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses)), so a migrated call stores responses unless you send `store=False`. Decide this per workload and set it explicitly.
 
 ### Switching Models Mid-Conversation (Canary, Rollback)
 

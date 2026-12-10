@@ -365,7 +365,7 @@ class ToolCallingEvaluator(MigrationEvaluator):
             messages,
             deployment=deployment,
             tools=tc.tools,
-            max_tokens=self.output_cap,
+            max_tokens=self.output_cap_for(model_name),
             min_reasoning_tokens=0,
             temperature=0.0,
         )

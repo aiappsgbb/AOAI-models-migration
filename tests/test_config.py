@@ -193,3 +193,23 @@ def test_resolve_eval_model(monkeypatch):
     monkeypatch.delenv("EVAL_MODEL")
     monkeypatch.setenv("EVAL_MODEL_DEPLOYMENT", "gpt-5.4-mini")  # legacy usage
     assert resolve_eval_model() == ("gpt-5.4-mini", "gpt-5.4-mini")
+
+
+@pytest.mark.parametrize("model, expected", [
+    ("gpt-4o", 4_096), ("gpt-4o-2024-05-13", 4_096), ("gpt-4o-2024-08-06", 16_384),
+    ("gpt-4o-mini", 16_384), ("gpt-4.1", 32_768), ("gpt-5", 128_000), ("gpt-6.2-sol", 128_000),
+    ("o3", 100_000), ("o1-mini", 65_536), ("gpt-chat-latest", 16_384),
+    ("gpt-chat-latest-2026-10-07", 128_000), ("model-router", None),
+])
+def test_max_output_tokens(model, expected):
+    assert get_model_info(model).max_output_tokens == expected
+
+
+def test_resolve_eval_model_warns_on_unregistered_deployment(monkeypatch, caplog):
+    from src.config import resolve_eval_model
+
+    monkeypatch.delenv("EVAL_MODEL", raising=False)
+    monkeypatch.setenv("EVAL_MODEL_DEPLOYMENT", "contoso-judge-warn")
+    with caplog.at_level(logging.WARNING, logger="src.config"):
+        assert resolve_eval_model() == ("gpt-6-luna", "contoso-judge-warn")
+    assert "Set EVAL_MODEL" in caplog.text
