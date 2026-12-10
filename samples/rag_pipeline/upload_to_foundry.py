@@ -18,19 +18,19 @@ NOTE on score alignment:
     and stakeholder reporting.
 
 Requirements:
-    pip install "azure-ai-projects>=2.0.0" azure-identity python-dotenv
+    pip install "azure-ai-projects>=2.11.0" azure-identity python-dotenv
 
 Usage:
     # Set env vars in .env:
     #   AZURE_AI_PROJECT_ENDPOINT=https://ACCOUNT.services.ai.azure.com/api/projects/PROJECT
-    #   FOUNDRY_JUDGE_DEPLOYMENT=gpt-4o
+    #   FOUNDRY_JUDGE_DEPLOYMENT=gpt-6-luna
 
     python samples/rag_pipeline/upload_to_foundry.py
 
     # Or specify results files directly:
     python samples/rag_pipeline/upload_to_foundry.py \\
         --source-results data/results/dual_layer_gpt-4o_*.json \\
-        --target-results data/results/dual_layer_gpt-4.1_*.json
+        --target-results data/results/dual_layer_gpt-6.2-sol_*.json
 """
 
 from __future__ import annotations
@@ -48,6 +48,8 @@ sys.path.insert(0, str(_REPO_ROOT))
 
 from dotenv import load_dotenv
 load_dotenv(_REPO_ROOT / ".env")
+
+from src.config import DEFAULT_EVAL_MODEL
 
 
 def _find_latest_results(pattern: str) -> str | None:
@@ -104,7 +106,7 @@ def upload_to_foundry(
         print("ERROR: Set AZURE_AI_PROJECT_ENDPOINT in .env or pass --project-endpoint")
         sys.exit(1)
 
-    judge_model = judge_deployment or os.getenv("FOUNDRY_JUDGE_DEPLOYMENT", "gpt-4o")
+    judge_model = judge_deployment or os.getenv("FOUNDRY_JUDGE_DEPLOYMENT", DEFAULT_EVAL_MODEL)
 
     print(f"  Foundry endpoint: {endpoint}")
     print(f"  Judge deployment: {judge_model}")
@@ -114,7 +116,7 @@ def upload_to_foundry(
     target_report = _load_dual_layer_json(target_path)
 
     source_label = os.path.basename(source_path).split("_")[2]  # e.g. "gpt-4o"
-    target_label = os.path.basename(target_path).split("_")[2]  # e.g. "gpt-4.1"
+    target_label = os.path.basename(target_path).split("_")[2]  # e.g. "gpt-6.2-sol"
 
     print(f"  Source: {source_label} ({source_path})")
     print(f"  Target: {target_label} ({target_path})")
@@ -245,17 +247,17 @@ def main():
     )
     parser.add_argument(
         "--judge-deployment", type=str, default=None,
-        help="Model deployment for built-in evaluators (default: gpt-4o)",
+        help=f"Model deployment for built-in evaluators (default: {DEFAULT_EVAL_MODEL})",
     )
     args = parser.parse_args()
 
     results_dir = str(_REPO_ROOT / "samples" / "rag_pipeline" / "data" / "results")
 
     source_path = args.source_results or _find_latest_results(
-        os.path.join(results_dir, "dual_layer_gpt-4o_*.json")
+        os.path.join(results_dir, f"dual_layer_{os.getenv('RAG_SOURCE_MODEL', 'gpt-4o')}_*.json")
     )
     target_path = args.target_results or _find_latest_results(
-        os.path.join(results_dir, "dual_layer_gpt-4.1_*.json")
+        os.path.join(results_dir, f"dual_layer_{os.getenv('RAG_TARGET_MODEL', 'gpt-6.2-sol')}_*.json")
     )
 
     if not source_path or not target_path:

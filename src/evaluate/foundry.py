@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 
+from src.config import resolve_eval_model
 from src.evaluate.core import ComparisonReport, _out
 
 
@@ -177,7 +178,7 @@ class FoundryEvalsClient:
         load_dotenv()
 
         self.endpoint = endpoint or os.getenv("AZURE_AI_PROJECT_ENDPOINT")
-        self.deployment_name = deployment_name or os.getenv("EVAL_MODEL_DEPLOYMENT", "gpt-4.1")
+        self.deployment_name = deployment_name or resolve_eval_model()[1]
         self.threshold = threshold
 
         if not self.endpoint:

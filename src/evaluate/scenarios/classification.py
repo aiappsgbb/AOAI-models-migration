@@ -226,7 +226,8 @@ class ClassificationEvaluator(MigrationEvaluator):
                 {"role": "user", "content": tc.prompt},
             ],
             deployment=deployment,
-            max_tokens=50,
+            max_tokens=self.output_cap_for(model_name),
+            min_reasoning_tokens=0,
             temperature=0.0,
         )
         return (response.choices[0].message.content or "").strip().upper()
@@ -300,17 +301,21 @@ class ClassificationEvaluator(MigrationEvaluator):
             # Score relevance of response format via LLM-as-Judge
             source_relevance = _judge_response(
                 self.judge_client,
-                self.judge_deployment or self.judge_model,
+                self.judge_model,
                 "relevance",
                 response=source_pred,
                 query=f"Classify: {tc.prompt[:100]}",
+                deployment=self.judge_deployment,
+                instructions=tc.system_prompt,
             )
             target_relevance = _judge_response(
                 self.judge_client,
-                self.judge_deployment or self.judge_model,
+                self.judge_model,
                 "relevance",
                 response=target_pred,
                 query=f"Classify: {tc.prompt[:100]}",
+                deployment=self.judge_deployment,
+                instructions=tc.system_prompt,
             )
             source_scores["relevance"] = float(source_relevance.get("score", 0))
             target_scores["relevance"] = float(target_relevance.get("score", 0))
@@ -350,7 +355,7 @@ class ClassificationEvaluator(MigrationEvaluator):
 
 def create_classification_evaluator(
     source_model: str = "gpt-4o",
-    target_model: str = "gpt-4.1",
+    target_model: str = "gpt-6.2-sol",
     test_cases: list[TestCase] | None = None,
     consistency_runs: int = 3,
     **kwargs,
@@ -368,7 +373,7 @@ def create_classification_evaluator(
         Configured ClassificationEvaluator ready to run.
 
     Example:
-        evaluator = create_classification_evaluator("gpt-4o", "gpt-4.1")
+        evaluator = create_classification_evaluator("gpt-4o", "gpt-6.2-sol")
         report = evaluator.run()
         report.print_report()
     """

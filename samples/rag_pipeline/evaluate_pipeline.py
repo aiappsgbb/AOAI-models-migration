@@ -30,8 +30,12 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from src.clients import create_client, call_model
+from src.config import DEFAULT_EVAL_MODEL
 from samples.rag_pipeline.pipeline import RAGPipeline, PipelineConfig
 from samples.rag_pipeline.knowledge_base import KnowledgeBase
+
+# Independent LLM judge (reasoning model; call_model drops temperature).
+DEFAULT_JUDGE_MODEL = DEFAULT_EVAL_MODEL
 
 
 # Test case loading
@@ -123,8 +127,9 @@ def judge_answer(
             client,
             judge_model,
             messages,
+            reasoning_effort="none",
             temperature=0.0,
-            max_tokens=128,
+            max_tokens=1024,
         )
         raw = response.choices[0].message.content.strip()
         # Extract the first JSON object from the response
@@ -159,7 +164,7 @@ class EndToEndResult:
 def evaluate_end_to_end(
     pipeline: RAGPipeline,
     test_cases: list[RAGTestCase],
-    judge_model: str = "gpt-4o",
+    judge_model: str = DEFAULT_JUDGE_MODEL,
 ) -> list[EndToEndResult]:
     """Run the full pipeline on all test cases, score with LLM-as-judge.
 
@@ -297,7 +302,7 @@ def evaluate_generation_isolated(
     pipeline: RAGPipeline,
     test_cases: list[RAGTestCase],
     kb: KnowledgeBase,
-    judge_model: str = "gpt-4o",
+    judge_model: str = DEFAULT_JUDGE_MODEL,
 ) -> list[GenerationResult]:
     """Evaluate generation quality with CORRECT context fed in.
 
@@ -547,7 +552,7 @@ def evaluate_dual_layer(
     pipeline: RAGPipeline,
     golden_path: str,
     kb: KnowledgeBase,
-    judge_model: str = "gpt-4o",
+    judge_model: str = DEFAULT_JUDGE_MODEL,
 ) -> DualLayerReport:
     """Run both evaluation layers and return a combined report.
 
@@ -599,8 +604,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--judge-model",
-        default="gpt-4o",
-        help="Model to use as LLM judge (default: gpt-4o)",
+        default=DEFAULT_JUDGE_MODEL,
+        help=f"Model to use as LLM judge (default: {DEFAULT_JUDGE_MODEL})",
     )
     parser.add_argument(
         "--generator-model",

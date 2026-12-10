@@ -1,19 +1,35 @@
 """
-Azure OpenAI Migration Toolkit
+Azure OpenAI / Foundry Model Upgrade Toolkit
 
-Provides utilities for migrating from GPT-4o/GPT-4o-mini to newer models
-(GPT-4.1, GPT-5.1, GPT-5 series) and evaluating migration quality.
+Utilities for moving workloads between model generations (GPT-4o/4.1 →
+GPT-5.x → GPT-6.x, or model router), with a capability registry, automatic
+Chat Completions → Responses API routing, and migration-quality evaluation.
 """
 
-from src.config import load_config, is_v1, is_reasoning, is_o_series, uses_developer_role
-from src.clients import create_client, call_model
+from src.config import (
+    ModelInfo,
+    get_model_info,
+    load_config,
+    is_v1,
+    is_reasoning,
+    is_o_series,
+    is_router,
+    uses_developer_role,
+    needs_responses_api,
+)
+from src.clients import create_client, call_model, NormalizedResponse
 
 __all__ = [
+    "ModelInfo",
+    "get_model_info",
     "load_config",
     "is_v1",
     "is_reasoning",
     "is_o_series",
+    "is_router",
     "uses_developer_role",
+    "needs_responses_api",
     "create_client",
     "call_model",
+    "NormalizedResponse",
 ]

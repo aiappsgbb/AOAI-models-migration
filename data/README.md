@@ -1,6 +1,8 @@
 # Golden Test Datasets
 
-Pre-built evaluation datasets for Azure OpenAI model migration testing. Each `.jsonl` file is directly compatible with `MigrationEvaluator` and `load_test_cases()` from `src/evaluate/core.py`.
+> Last verified: December 2026
+
+Pre-built evaluation datasets for Azure OpenAI / Foundry model upgrade testing (any current model against a newer one or model router). Each `.jsonl` file is directly compatible with `MigrationEvaluator` and `load_test_cases()` from `src/evaluate/core.py`.
 
 ## Available Datasets
 
@@ -65,7 +67,7 @@ from src.evaluate.core import MigrationEvaluator
 
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-4.1",
+    target_model="gpt-6.2-sol",
     test_cases="data/golden_rag.jsonl",      # pass file path directly
     metrics=["coherence", "fluency", "relevance", "groundedness"],
 )
@@ -79,7 +81,7 @@ report.print_report()
 # Classification with ground-truth comparison
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-4.1",
+    target_model="gpt-6.2-sol",
     test_cases="data/golden_classification.jsonl",
     metrics=["relevance"],
 )
@@ -87,7 +89,7 @@ evaluator = MigrationEvaluator(
 # Tool calling
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-4.1",
+    target_model="gpt-6.2-sol",
     test_cases="data/golden_tool_calling.jsonl",
     metrics=["relevance", "coherence"],
 )
@@ -104,7 +106,7 @@ for f in ["data/golden_rag.jsonl", "data/golden_classification.jsonl", "data/gol
 
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-4.1",
+    target_model="gpt-6.2-sol",
     test_cases=all_cases,
     metrics=["coherence", "fluency", "relevance"],
 )
@@ -123,33 +125,15 @@ billing_only = [c for c in billing_cases if c.metadata.get("category") == "billi
 
 For production evaluation, build datasets from **your actual traffic**:
 
-### Option 1: Stored Completions (Recommended)
+### Option 1: Application-Level Logging (Recommended)
 
-Enable `"store": true` on API calls, then export:
+Log prompts and responses from your own code (or Application Insights / OpenTelemetry traces) in this JSONL format. The [Building Golden Datasets](../docs/building-golden-datasets.md#option-c-application-level-logging) guide includes a helper that accepts both Responses API and Chat Completions results.
 
-```python
-import json
-from openai import AzureOpenAI
-
-client = AzureOpenAI(...)
-completions = client.chat.completions.list(limit=100)
-
-with open("data/my_golden_set.jsonl", "w") as f:
-    for c in completions:
-        test_case = {
-            "prompt": c.messages[-1]["content"],
-            "system_prompt": c.messages[0]["content"],
-            "expected_output": c.choices[0].message.content,
-            "metadata": {"source": "stored_completions", "model": c.model},
-        }
-        f.write(json.dumps(test_case) + "\n")
-```
-
-See also [Building Golden Datasets](../docs/building-golden-datasets.md) for a full walkthrough.
+> **⚠️ Important:** Stored completions (`store=True` + `client.chat.completions.list()`) retired on 2026-10-15 and no longer work ([migrate from stored completions](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)). JSONL files you already exported remain usable.
 
 ### Option 2: APIM Request Logs
 
-If you route traffic through Azure API Management with GenAI diagnostic logging:
+If you route traffic through Azure API Management (AI Gateway) with GenAI diagnostic logging (adjust the operation filter and field parsing if your app calls the Responses API):
 
 ```python
 import json

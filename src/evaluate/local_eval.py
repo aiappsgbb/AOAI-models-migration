@@ -28,6 +28,8 @@ from typing import Any, Optional
 
 from dotenv import load_dotenv
 
+from src.config import get_model_info, resolve_eval_model
+
 # Suppress verbose SDK logs (promptflow execution.bulk, Run Summary, etc.)
 os.environ["PF_LOGGING_LEVEL"] = "CRITICAL"
 for _logger_name in (
@@ -91,7 +93,8 @@ def get_model_config(
 
     Args:
         endpoint: Azure OpenAI endpoint. Falls back to AZURE_OPENAI_ENDPOINT env var.
-        deployment: Evaluator model deployment. Falls back to EVAL_MODEL_DEPLOYMENT env var.
+        deployment: Evaluator model deployment. Falls back to EVAL_MODEL_DEPLOYMENT,
+            then EVAL_MODEL (default gpt-6-luna).
         api_key: API key (optional). If not provided, Entra ID is used.
 
     Returns:
@@ -100,7 +103,7 @@ def get_model_config(
     load_dotenv()
 
     endpoint = endpoint or os.getenv("AZURE_OPENAI_ENDPOINT")
-    deployment = deployment or os.getenv("EVAL_MODEL_DEPLOYMENT", "gpt-4.1")
+    deployment = deployment or resolve_eval_model()[1]
 
     if not endpoint:
         raise ValueError("endpoint required (or set AZURE_OPENAI_ENDPOINT)")
@@ -109,9 +112,11 @@ def get_model_config(
         # Entra ID: get a bearer token and pass it as api_key
         from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
+        # The SDK uses the classic AzureOpenAI surface, so we keep the classic
+        # scope here (see the scope conflict note in src/clients.py).
         token_provider = get_bearer_token_provider(
             DefaultAzureCredential(),
-            "https://cognitiveservices.azure.com/.default",
+            os.getenv("AZURE_OPENAI_TOKEN_SCOPE") or "https://cognitiveservices.azure.com/.default",
         )
         api_key = token_provider()
 
@@ -161,6 +166,26 @@ def _get_evaluator_class(metric: str):
     return cls, needs_model
 
 
+def _build_evaluator(metric: str, model_config: dict):
+    """Instantiate an SDK evaluator, enabling reasoning-model mode when needed.
+
+    Reasoning judges (gpt-6-luna, the default) reject temperature and need
+    max_completion_tokens; the SDK switches with ``is_reasoning_model=True``.
+    The judge is looked up by deployment name, falling back to ``EVAL_MODEL``
+    for custom deployment names.
+    """
+    cls, needs_model = _get_evaluator_class(metric)
+    if not needs_model:
+        return cls()
+    info = get_model_info(model_config.get("azure_deployment", ""))
+    if not info.known:
+        # Custom deployment name: classify by the judge model id (EVAL_MODEL).
+        info = get_model_info(resolve_eval_model()[0])
+    if not info.sampling_params_supported:
+        return cls(model_config=model_config, is_reasoning_model=True)
+    return cls(model_config=model_config)
+
+
 # ---------------------------------------------------------------------------
 # Quick evaluate: single items
 # ---------------------------------------------------------------------------
@@ -189,8 +214,7 @@ def evaluate_single(
     """
     results = {}
     for metric in metrics:
-        cls, needs_model = _get_evaluator_class(metric)
-        evaluator = cls(model_config=model_config) if needs_model else cls()
+        evaluator = _build_evaluator(metric, model_config)
 
         kwargs = {"query": query, "response": response}
         if context and metric in ("groundedness", "relevance"):
@@ -245,8 +269,7 @@ def quick_evaluate(
     # Build evaluators
     evaluators = {}
     for metric in metrics:
-        cls, needs_model = _get_evaluator_class(metric)
-        evaluators[metric] = cls(model_config=model_config) if needs_model else cls()
+        evaluators[metric] = _build_evaluator(metric, model_config)
 
     # Write items to temp JSONL file (SDK requires file path)
     with tempfile.NamedTemporaryFile(

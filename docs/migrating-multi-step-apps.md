@@ -1,5 +1,7 @@
 # Migrating Multi-Step Applications
 
+> Last verified: December 2026
+
 Single-call migrations—swap the model, run an A/B eval, ship—work well when your application makes one LLM call per request. Most production systems don't. A RAG pipeline chains four or more model calls. An agent workflow may loop through a planner, tool-caller, and summarizer. When you migrate these systems, you need a methodology that tells you not just *whether* quality changed, but *where* the change originated.
 
 This guide covers that methodology.
@@ -8,8 +10,9 @@ This guide covers that methodology.
 
 Consider a standard RAG pipeline:
 
-```
-User query → Rephrase (LLM) → Embed (embedding model) → Retrieve (vector DB) → Generate (LLM)
+```mermaid
+flowchart LR
+    Q[User query] --> R["Rephrase (LLM)"] --> E["Embed (embedding model)"] --> V["Retrieve (vector DB)"] --> G["Generate (LLM)"]
 ```
 
 You upgrade the embedding model from `text-embedding-ada-002` to `text-embedding-3-large`. The new model produces better embeddings—objectively, a win. But "better" embeddings surface *different* documents. The generation model now receives context it has never seen during your testing. The final answer changes. Your end-to-end quality score drops 8%.
@@ -26,9 +29,9 @@ Single-call evaluation would miss this entirely. You'd test the embedding model 
 
 Before running any evaluation, you need a golden dataset — representative queries with expected outcomes. **Don't build this from scratch.** Mine it from production traffic:
 
-- **Azure OpenAI Stored Completions** → export real user queries + model responses (zero code changes)
-- **APIM logs** → capture request/response pairs at the gateway level
-- **Application-level logging** → instrument your pipeline to log intermediate steps
+- **APIM / AI Gateway logs** → capture request/response pairs at the gateway level
+- **Application-level logging and traces** → instrument your pipeline to log intermediate steps (Application Insights / OpenTelemetry)
+- **Previously exported stored completions** → reuse JSONL you already exported; the Stored Completions API itself retired on 2026-10-15 ([migrate from stored completions](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement))
 
 See [Building Golden Datasets](building-golden-datasets.md) for step-by-step extraction, PII redaction, and dataset maintenance as production traffic evolves.
 
@@ -144,10 +147,10 @@ List every model your pipeline uses and its role.
 
 | Step | Current Model | Role | Migration Priority |
 |------|--------------|------|--------------------|
-| Rephrase | gpt-4o-mini | Query rewriting | Low |
+| Rephrase | gpt-4o-mini | Query rewriting | Low (but retires 2027-04-14) |
 | Embed | text-embedding-ada-002 | Vector embedding | Medium |
 | Generate | gpt-4o | Answer generation | High |
-| Judge | gpt-4o | Evaluation scoring | Do last |
+| Judge | gpt-6-luna | Evaluation scoring | Keep fixed during the upgrade; must differ from the target |
 
 ### Step 2: Prioritize
 
@@ -155,15 +158,18 @@ Start with the model that has the **biggest impact on output quality**—usually
 
 Exception: if a model is approaching its retirement date, prioritize it regardless of impact. Check [Retirement Timeline](retirement-timeline.md) for current dates.
 
+> **📝 Note:** Keep the judge model fixed while you swap pipeline models, so score changes reflect the pipeline, not the judge. If you must change the judge, re-score the baseline with the new judge first.
+
 ### Step 3: Baseline
 
 Run end-to-end evaluation with **all current models**. Save every score. This is your comparison point.
 
 ```bash
-# Example: baseline run
+# Example: baseline run (current generator)
 python -m samples.rag_pipeline.evaluate_pipeline \
-    --config baseline \
-    --output results/baseline_scores.json
+    --kb-path samples/rag_pipeline/data/documents.json \
+    --golden-path samples/rag_pipeline/data/golden_tests.jsonl \
+    --generator-model gpt-4o
 ```
 
 ### Step 4: Swap One Model
@@ -171,11 +177,14 @@ python -m samples.rag_pipeline.evaluate_pipeline \
 Change exactly one model deployment. Run end-to-end evaluation again. Compare.
 
 ```bash
-# Example: swap generator from gpt-4o to gpt-4.1
+# Example: swap generator from gpt-4o to gpt-6.2-sol (same judge, same data)
 python -m samples.rag_pipeline.evaluate_pipeline \
-    --config generator_gpt41 \
-    --output results/generator_gpt41_scores.json
+    --kb-path samples/rag_pipeline/data/documents.json \
+    --golden-path samples/rag_pipeline/data/golden_tests.jsonl \
+    --generator-model gpt-6.2-sol
 ```
+
+Or set `RAG_SOURCE_MODEL` / `RAG_TARGET_MODEL` in `.env` and run `python samples/rag_pipeline/test_e2e.py`, which runs both and exports a JSON audit trail.
 
 ### Step 5: Diagnose if Needed
 
@@ -205,7 +214,7 @@ Query → Rephrase → Embed → Retrieve → Generate → Answer
 2. **Rephraser** (low risk—intent preservation is easy to validate)
 3. **Embedding model** (migrate last—changes retrieval results, which affects everything downstream)
 
-**Watch out for:** Embedding model changes require re-indexing your entire vector store. Plan for the indexing cost and time. A partial re-index is worse than no re-index.
+**Watch out for:** Embedding model changes require re-indexing your entire vector store ("You can't upgrade between embedding models", [models page](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure)). text-embedding-3-large, text-embedding-3-small and ada-002 all retire 2028-02-09, so the generator usually comes first. Plan for the indexing cost and time. A partial re-index is worse than no re-index.
 
 **Task-level metrics:**
 - Rephrase: intent preservation score (LLM-as-judge)
@@ -223,28 +232,41 @@ Regardless of the framework you use, the model is always a configuration propert
 ```bash
 # .env — the ONLY change needed to swap the model
 AZURE_OPENAI_DEPLOYMENT=gpt-4o          # before
-AZURE_OPENAI_DEPLOYMENT=gpt-4.1         # after
+AZURE_OPENAI_DEPLOYMENT=gpt-6.2-sol     # after (or model-router)
 ```
 
-**Foundry Agent Service** — model is a property of `PromptAgentDefinition`:
+**Foundry Agent Service** (`azure-ai-projects` 2.x) — model is a property of `PromptAgentDefinition` ([migrate classic agents](https://learn.microsoft.com/azure/foundry/agents/how-to/migrate)):
 ```python
 # Foundry: model is a config property, swap = change one value
-agent = project_client.agents.create_agent(
-    model=os.environ["AZURE_OPENAI_DEPLOYMENT"],  # ← from .env
-    instructions="You are a helpful assistant...",
-    tools=[...],
+from azure.ai.projects.models import PromptAgentDefinition
+
+agent = project_client.agents.create_version(
+    agent_name="my-agent",
+    definition=PromptAgentDefinition(
+        model=os.environ["AZURE_OPENAI_DEPLOYMENT"],  # ← from .env
+        instructions="You are a helpful assistant...",
+        tools=[...],
+    ),
 )
 ```
 
-**Microsoft Agent Framework** (successor to Semantic Kernel + AutoGen):
+**Microsoft Agent Framework** (successor to Semantic Kernel + AutoGen) — Python, Azure OpenAI through the Responses client ([Agent Framework OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai)):
 ```python
 # Agent Framework: model is a constructor parameter
-client = AzureOpenAIResponsesClient(
-    project_endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
-    deployment_name=os.environ["AZURE_OPENAI_DEPLOYMENT"],  # ← from .env
-    credential=credential,
+from agent_framework import Agent
+from agent_framework.openai import OpenAIChatClient  # Responses API
+from azure.identity import AzureCliCredential
+
+agent = Agent(
+    client=OpenAIChatClient(
+        model=os.environ["AZURE_OPENAI_CHAT_MODEL"],  # ← deployment name from .env
+        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
+        api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
+        credential=AzureCliCredential(),
+    ),
+    name="MyAgent",
+    instructions="...",
 )
-agent = client.as_agent(name="MyAgent", instructions="...")
 ```
 
 **LangChain / LangGraph**:
@@ -267,9 +289,35 @@ The risk is NOT in the code change (it's trivial). The risk is in **behavior cha
 | **Parameter extraction** | New model extracts different values from the same user input | Validate extracted parameters against expected values |
 | **Instruction adherence** | Model follows system/developer instructions more literally or more loosely | E2E test: compare final answers before/after swap |
 | **Structured output stability** | Function call schemas or JSON outputs parsed differently | Schema validation: does the call conform to the tool's JSON schema? |
-| **Reasoning changes** | GPT-5+ models use `developer` role instead of `system`, `max_completion_tokens` instead of `max_tokens` | Use parameter adaptation helpers (see [migration skill](../src/config.py)) |
+| **Reasoning changes** | GPT-5+ models use `developer` role instead of `system`, `max_completion_tokens` instead of `max_tokens` | Use the parameter adaptation in [`src/clients.py`](../src/clients.py) (`call_model()`) and the capability registry in [`src/config.py`](../src/config.py) |
+| **Tool calls fail outright** | gpt-6-astra, gpt-6.1-sol and gpt-6.2-* fail on any Chat Completions request with tools; gpt-6-sol, gpt-6-luna and gpt-6.1-terra need `reasoning_effort: none` there | Move tool calls to the Responses API ([Responses API Migration](responses-api-migration.md)); `call_model()` does it automatically |
+| **Higher multi-turn token use** | GPT-5.6 and GPT-6 default `reasoning.context` to `all_turns` | Compare tokens per conversation; set `current_turn` to keep the earlier behavior ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)) |
 
-> **Note on reasoning models (GPT-5, GPT-5.1, GPT-5.2, o-series):** These models bring built-in chain-of-thought, which can change agent behavior significantly. They may produce better tool selections but take different paths to get there. Use `reasoning_effort` to tune the tradeoff between quality and latency.
+> **📝 Note on reasoning models (GPT-5.x, GPT-6.x):** These models reason before answering, which can change agent behavior significantly. They may produce better tool selections but take different paths to get there. Use `reasoning_effort` to tune the tradeoff between quality and latency; with function calls on the Responses API, pass reasoning items back with `previous_response_id` or replay them ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)).
+
+#### Agent Frameworks: Client Type and Conversation State
+
+Apps built on Microsoft Agent Framework, other agent SDKs or custom code hide two decisions that matter more than the model name: **which API the framework calls** and **where conversation state lives**.
+
+**1. Chat Completions client or Responses client.** Agent Framework has two Azure OpenAI client types. "Responses is the recommended primary client: it supports the full set of hosted tools"; Chat Completion is for "broad model compatibility" or an existing Chat Completions integration ([Agent Framework: Azure OpenAI](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/azure-openai)). Code interpreter, file search and hosted MCP tools are Responses-only there.
+
+| Python class | API | Model env var |
+|---|---|---|
+| `OpenAIChatClient` | **Responses** | `AZURE_OPENAI_CHAT_MODEL` |
+| `OpenAIChatCompletionClient` | Chat Completions | `AZURE_OPENAI_CHAT_COMPLETION_MODEL` |
+
+Source: [Agent Framework OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai). Note the naming: in Python, the class called *ChatClient* is the Responses client.
+
+> **⚠️ Important:** An agent with function tools on `OpenAIChatCompletionClient` breaks when you upgrade it to gpt-6-astra, gpt-6.1-sol or gpt-6.2-*: those models fail on any Chat Completions request with tools, and gpt-6-sol, gpt-6-luna and gpt-6.1-terra need `reasoning_effort: none` there ([Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Switch the agent to the Responses client as part of the upgrade, and test the client switch separately from the model switch.
+
+**2. Conversation state and memory.** Agent Framework stores history either locally in the session (`InMemoryHistoryProvider`, full history resent each run) or in the service (`service_session_id`, for example a Responses `resp_*` ID used as `previous_response_id`, or a `conv_*` conversation ID) ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage), [session](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/session)). Moving from Chat Completions to Responses can therefore also move history from your app into the service. Things to check:
+
+- **Restore sessions with the same configuration.** "Treat AgentSession as an opaque state object and restore it with the same agent/provider configuration that created it" ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)). A session saved under the Chat Completions client isn't documented as resumable under the Responses client: plan the cut-over at conversation boundaries.
+- **Upgrade framework packages together.** "Upgrade core, providers, adapters, and hosts together, and don't run mixed old and new workers against the same session or history store after a new runtime has written records" ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)). During a canary, keep old and new workers on separate session stores.
+- **Retention and isolation.** Stored responses are retained for 30 days by default, and `previous_response_id` needs stored responses ([Responses API Migration](responses-api-migration.md#store-and-data-retention)). Service-side IDs are scoped to the backing key or project; in multi-user apps, keep them in trusted server-side storage and verify ownership ([session](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/session)).
+- **Model changes mid-conversation.** Whether a stored conversation created on one model continues correctly on another isn't documented; see [Switching Models Mid-Conversation](responses-api-migration.md#switching-models-mid-conversation-canary-rollback).
+
+> **📝 Note:** Other agent SDKs and custom code face the same two questions. Find where the SDK picks the API (Chat Completions vs Responses) and where it keeps history (client-side list, `previous_response_id`, conversation object), then treat a change to either as part of the upgrade and evaluate it on whole conversations ([multi-turn evaluation](evaluation-guide.md#multi-turn-conversation-level-evaluation)).
 
 #### Evaluation Strategy for Agentic Apps
 
@@ -287,6 +335,9 @@ The same **dual-layer methodology** applies, with agentic-specific metrics:
 | Parameter accuracy | Are extracted parameters correct? | No — exact/fuzzy match |
 | Schema compliance | Do function calls conform to tool schemas? | No — schema validation |
 | Response quality | Is the final response grounded and relevant? | Yes — LLM-as-judge |
+| Business rules | Does the agent follow your policies and workflow? | Yes — [rubric evaluator](rubric-evaluation.md) (task-level rubrics can carry per-row criteria) |
+
+For whole conversations, Foundry multi-turn (conversation-level) evaluation is GA ([Ignite 2026 update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026)); see [Cloud evaluation of conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-conversations).
 
 #### Tool-Sequence Stability
 
@@ -314,6 +365,9 @@ Evaluation logic: if the actual tool sequence matches `expected_tools` OR any en
 - [ ] Run E2E evaluation: compare final answers before/after
 - [ ] Run task-level evaluation: check tool selections, parameter accuracy, schema compliance
 - [ ] For reasoning models (GPT-5+): verify `developer` role and `max_completion_tokens` handling
+- [ ] For gpt-6-astra, gpt-6.1-sol, gpt-6.2-*: move tool calls to the Responses API (in Agent Framework, use the Responses client)
+- [ ] Check where conversation state lives (local history vs service-managed `previous_response_id` / conversation) and plan the cut-over at conversation boundaries
+- [ ] For Foundry agents: consider [Agent Optimizer](agent-optimizer.md) to re-tune instructions and tool descriptions for the new model (use read-only tools during optimization runs)
 - [ ] Monitor post-migration: track tool-calling patterns and answer quality over time
 
 ### Classification + Generation
@@ -380,7 +434,7 @@ Effort scales linearly with golden dataset size. For most applications, 15–30 
 | 500 (critical) | ~5,500 | ~2 hrs |
 
 **Dataset building is a one-time effort**, reused across every migration cycle.
-A golden dataset built for gpt-4o → gpt-4.1 works unchanged for gpt-4.1 → gpt-5.4.
+A golden dataset built for gpt-4o → gpt-5.1 works unchanged for gpt-5.1 → gpt-6.2-sol, or for evaluating model router.
 
 ## Adapt to Your Application
 
@@ -411,7 +465,7 @@ For each pipeline, create test cases with:
 - Expected intermediate results (e.g., correct tool call, correct classification)
 - For agentic apps: expected tool calls, expected parameters, and acceptable alternative tool paths (see [Agentic Applications](#agentic-applications) above)
 
-Use `store=True` on production calls to mine real data — see [Building Golden Datasets](building-golden-datasets.md).
+Mine real data from gateway logs or application traces — see [Building Golden Datasets](building-golden-datasets.md). (`store=True` stored completions retired on 2026-10-15.)
 
 ### Step 3: Wire Into the Evaluation Framework
 
@@ -482,7 +536,7 @@ When evaluation detects a regression, use this decision tree to identify the roo
 |--------|--------|
 | Groundedness dropped | Model hallucinates more → add stricter system prompt ("Only use provided context") |
 | Correctness dropped | Model misinterprets instructions → adapt prompt for the new model's style (see `docs/api-changes-by-model.md`) |
-| Relevance dropped | Model produces off-topic responses → check if `max_tokens` / `temperature` need adjustment for new model |
+| Relevance dropped | Model produces off-topic responses → check token limits (reasoning models need at least 25,000 tokens for reasoning and output) and that dropped sampling parameters didn't hide a prompt dependency |
 
 **Fix:** Tune the generation prompt or parameters. If scores don't recover, this model version is not suitable — try the next candidate.
 
@@ -496,7 +550,7 @@ When evaluation detects a regression, use this decision tree to identify the roo
 | Embedding step slower | Check if batch embedding is available → batch calls reduce wall-clock time |
 | All steps slower | Network or throttling issue → check APIM / rate limits before blaming the model |
 
-**Fix:** If latency is unacceptable, try the `-mini` variant of the target model (e.g., `gpt-4.1-mini` instead of `gpt-4.1`).
+**Fix:** If latency is unacceptable, lower `reasoning_effort` (`none` where the model supports it), try a smaller variant (for example `gpt-5.4-mini`) or a model that accepts `none` (for example `gpt-6-luna`), or evaluate [model router](model-router.md) in Balanced or Cost mode.
 
 ### Scenario 4: One category regresses, others are fine
 
@@ -530,4 +584,6 @@ This shows:
 - [Evaluation Guide](evaluation-guide.md) — Metrics, thresholds, and scoring methodology
 - [Migration Paths](migration-paths.md) — Choosing target models for each step
 - [API Changes by Model](api-changes-by-model.md) — Parameter differences across model families
+- [Responses API Migration](responses-api-migration.md) — Moving tool calls off Chat Completions
+- [Rubric Evaluation](rubric-evaluation.md) and [Agent Optimizer](agent-optimizer.md) — encoding your quality bar and re-tuning agents
 - [Retirement Timeline](retirement-timeline.md) — Deadlines that may force your migration order

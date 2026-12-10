@@ -1,888 +1,330 @@
 ---
 name: aoai-migration-evaluation
 description: >
-  Evaluate and validate Azure OpenAI model migrations using A/B comparison,
-  LLM-as-Judge, local SDK evaluation, and Azure AI Foundry cloud evaluation.
-  Covers RAG, tool calling, translation, and classification scenarios.
-  USE FOR: evaluate model, compare models, A/B test, LLM judge, migration evaluation,
-  golden dataset, test cases, azure-ai-evaluation, azure-ai-projects, Foundry eval,
-  cloud evaluation, quality metrics, coherence, relevance, groundedness, regression test,
-  before deploying new model, validate migration, eval pipeline, continuous evaluation.
-  DO NOT USE FOR: code-level API migration (use aoai-model-migration),
-  retirement dates or lifecycle planning (use aoai-model-lifecycle).
+  Evaluate any Azure OpenAI / Foundry model upgrade (to GPT-5.6 / GPT-6.x, or a
+  fixed model to model router) before rollout: A/B with LLM-as-judge, local
+  azure-ai-evaluation, cloud evals (azure-ai-projects 2.x), rubric evaluators,
+  Decision-1 judge, multi-turn, Insights, Agent Optimizer loop, existing eval
+  stacks (MLflow) and live tracking from production traces.
+  USE FOR: evaluate model, compare models, A/B test, LLM judge, judge model,
+  Decision judge, rubric evaluator, Agent Optimizer, Prompt Optimizer, golden
+  dataset, azure-ai-evaluation, azure-ai-projects, cloud evaluation, evals API,
+  multi-turn evaluation, Insights, evaluate model router, regression test,
+  continuous evaluation, scheduled evaluation, traces to dataset, MLflow.
+  DO NOT USE FOR: code-level API changes or Responses migration (use
+  aoai-model-migration), retirement dates or lifecycle planning (use
+  aoai-model-lifecycle), phased rollout plans (use aoai-migration-plan).
 ---
 
-# Azure OpenAI Migration Evaluation Skill
+# Azure OpenAI Upgrade Evaluation Skill
+
+> Last verified: December 2026
+
+> **⚠️ Important:** Foundry evaluation features change fast and several are preview. Status labels and versions below come from the official pages linked inline; where sources disagree, both are shown and the point stays open. Deep dives: [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md), [`docs/rubric-evaluation.md`](../../../docs/rubric-evaluation.md), [`docs/agent-optimizer.md`](../../../docs/agent-optimizer.md), [`docs/cloud-eval-tracking-across-models.md`](../../../docs/cloud-eval-tracking-across-models.md).
 
 ## Purpose
 
-Run standardized evaluations to compare a current Azure OpenAI model against a candidate replacement and produce a go/no-go recommendation. Detect regressions before deploying a new model in production. Adopt a **continuous evaluation** approach to reduce migration costs over time.
+Produce a go/no-go decision for a model upgrade by running the **same** golden dataset through the current and candidate model (or model router) and scoring both with a **fixed** judge, built-in metrics and your own rubric. Use LLM-as-judge for semantic correctness; similarity metrics (BLEU, ROUGE, F1, cosine) are supplementary only, never the gate.
 
 ## When to Use
 
-- Validating quality when migrating between Azure OpenAI models
-- Running A/B model comparisons (source vs target)
-- Setting up evaluation pipelines for model upgrades
-- Building golden datasets for regression testing
-- Running local or cloud-based evaluations
-- Establishing continuous evaluation to keep migration costs low across model generations
+- A/B comparison of current vs candidate model, or router vs fixed model
+- Choosing or changing the judge model
+- Encoding business rules as rubric evaluators
+- Re-tuning prompts/agents for a new model with Agent Optimizer, then validating
+- Conversation-level (multi-turn) or production-trace (Insights) evaluation
+- Setting up continuous evaluation so the next upgrade starts from a baseline
 
-## Evaluation Architecture
+## Packages and Status (December 2026)
 
-```
-┌──────────────┐    ┌──────────────┐
-│ Golden Dataset│───►│  Model A     │──► eval_results_A
-│  (test cases)│    │  (current)   │
-│              │    └──────────────┘
-│              │    ┌──────────────┐
-│              │───►│  Model B     │──► eval_results_B
-│              │    │  (candidate) │
-└──────────────┘    └──────────────┘
-                           │
-                    Compare metrics
-                    Flag regressions
-```
-
-## Pre-Built Evaluation Scenarios
-
-This repo provides four ready-to-run scenarios under `src/evaluate/scenarios/`:
-
-| Scenario | Module | Metrics | Test Cases |
-|---|---|---|---|
-| **RAG** | `src/evaluate/scenarios/rag.py` | Groundedness, Relevance, Coherence | 8 examples (policies, technical docs, legal, financial) |
-| **Tool Calling** | `src/evaluate/scenarios/tool_calling.py` | Tool Accuracy, Parameter Accuracy, Relevance | 8 examples (weather, calendar, email, search, stock) |
-| **Translation** | `src/evaluate/scenarios/translation.py` | Fluency, Coherence, Relevance | 10 examples (FR/EN/DE, business/tech/legal/medical) |
-| **Classification** | `src/evaluate/scenarios/classification.py` | Accuracy, Consistency, Relevance | 16 examples (sentiment, tickets, intent, priority) |
-
-### Ready-to-Use Golden Datasets
-
-The `data/` directory contains **54 pre-built test cases** across 7 scenarios:
-
-| File | Cases | Scenario |
-|------|-------|----------|
-| `data/golden_rag.jsonl` | 10 | RAG / grounded Q&A |
-| `data/golden_classification.jsonl` | 10 | Intent & sentiment classification |
-| `data/golden_tool_calling.jsonl` | 8 | Function calling & tool selection |
-| `data/golden_translation.jsonl` | 6 | EN→IT/DE/ES translation |
-| `data/golden_summarization.jsonl` | 6 | Meeting notes, emails, incidents |
-| `data/golden_agent.jsonl` | 8 | Multi-step agent reasoning |
-| `data/golden_multiturn.jsonl` | 6 | Multi-turn conversation context |
-
-Use these as-is for quick validation, or as templates for your own domain-specific datasets.
-
-### Quick Start — Run a Pre-Built Scenario
-
-```python
-from src.evaluate.scenarios import create_rag_evaluator
-
-evaluator = create_rag_evaluator(
-    source_model="gpt-4o",
-    target_model="gpt-4.1",
-)
-report = evaluator.run()
-report.print_report()
-```
-
-Other scenario factories:
-
-```python
-from src.evaluate.scenarios import (
-    create_rag_evaluator,
-    create_tool_calling_evaluator,
-    create_translation_evaluator,
-    create_classification_evaluator,
-)
-```
-
----
-
-## Two SDK Approaches — Critical Differences
-
-There are **two fundamentally different evaluation SDKs** offered by Microsoft. They differ in API surface, data mapping syntax, execution model, and SDK packages. Understanding these differences is critical before writing any evaluation code.
-
-### Comparison Table: v1 (Local SDK) vs v2 (Cloud OpenAI Evals API)
-
-| Aspect | **v1 — Local SDK (`azure-ai-evaluation`)** | **v2 — Cloud Evals API (`azure-ai-projects`)** |
+| Package / capability | Version / status | Source |
 |---|---|---|
-| **Package** | `pip install azure-ai-evaluation` | `pip install "azure-ai-projects>=2.0.0" azure-identity openai` |
-| **Latest version** | `azure-ai-evaluation>=1.15.0` (Feb 2026) | `azure-ai-projects>=2.0.0` (GA) |
-| **Execution** | Runs **locally** on your machine (Python process) | Runs **in Azure cloud** (server-side, async) |
-| **Entry point** | `from azure.ai.evaluation import evaluate` | `client = project_client.get_openai_client()` then `client.evals.create()` / `client.evals.runs.create()` |
-| **Evaluator specification** | Python class instances: `CoherenceEvaluator(model_config=...)` | Dict-based `testing_criteria` with `"evaluator_name": "builtin.coherence"` |
-| **Data mapping syntax** | `"${data.query}"` and `"${outputs.response}"` | `"{{item.query}}"` and `"{{sample.output_text}}"` |
-| **Config structure** | `evaluator_config` dict with `column_mapping` per evaluator | `data_mapping` dict inside each `testing_criteria` entry |
-| **Data source** | Local JSONL/CSV file path string | Uploaded dataset (via `project_client.datasets.upload_file()`) or inline `file_content` |
-| **Result logging** | Optional: pass `azure_ai_project` param to log to Foundry | Automatic: results always stored in Foundry project |
-| **Eval/Run separation** | Single `evaluate()` call does everything | Two-step: create eval definition → create run(s) against it |
-| **Agent evaluation** | Supports agent inputs via conversation format | Native agent targets (`azure_ai_agent`, `azure_ai_responses`) |
-| **CI/CD integration** | Run in any Python CI job | Cloud-native; poll for async results |
-| **Continuous evaluation** | Manual scheduling via cron/CI triggers | Native: `evaluation_rules` + `schedules` on `AIProjectClient` |
-| **Custom evaluators** | Any Python callable | Register via ML Client, or use prompt-based `azure_ai_evaluator` type |
-| **Grader types** | N/A (evaluators are Python classes) | `string_check`, `model_grader`, `azure_ai_evaluator`, `text_similarity` |
-| **Portal support** | Foundry classic portal | Both Foundry classic and Foundry (new) portals |
+| `azure-ai-evaluation` (local) | Current **1.18.12** | [readme](https://learn.microsoft.com/python/api/overview/azure/ai-evaluation-readme) |
+| `azure-ai-projects` **2.x** (cloud evals) | `>=2.2.0` for cloud eval; `>=2.11.0` for rubric diagnostics, safety/task-level rubric generation; 1.x targets the classic portal | [Cloud evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation), [Rubric evaluators](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/rubric-evaluators) |
+| Multi-turn evaluation, Insights | GA (Ignite 2026) | [Ignite 2026](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) |
+| Rubric evaluators, human annotation, Decision-1 judge, new Agent Optimizer capabilities | Preview (quality rubric: sources disagree) | same |
+| Agent Optimizer core loop | "GA since October" per devblog only; Learn has no preview label but doesn't state GA | [Agent Optimizer](https://learn.microsoft.com/azure/foundry/agents/concepts/agent-optimizer-overview) |
 
-### Key Syntax Differences — Side by Side
+Repo pins: `azure-ai-evaluation>=1.18.12,<2.0.0`, `azure-ai-projects>=2.11.0,<3.0.0` (`requirements.txt`).
 
-**Data mapping:**
-```
-v1 (local):  "${data.query}"       "${data.response}"       "${outputs.context}"
-v2 (cloud):  "{{item.query}}"      "{{item.response}}"      "{{sample.output_text}}"
-```
+> **📝 Note:** Stored completions retired on 2026-10-15 and can't feed datasets or scheduled evals any more. Build golden data from application logs, APIM gateway logs or agent traces ([`docs/building-golden-datasets.md`](../../../docs/building-golden-datasets.md)).
 
-**Evaluator reference:**
-```
-v1 (local):  CoherenceEvaluator(model_config=model_config)     # Python class instance
-v2 (cloud):  {"evaluator_name": "builtin.coherence", ...}       # String identifier
+## Evaluation Flow
+
+```mermaid
+graph LR
+    D["Golden dataset<br/>data/golden_*.jsonl"] --> A["Current model"]
+    D --> B["Candidate model<br/>or model router"]
+    A --> J["Fixed judge<br/>built-in + rubric"]
+    B --> J
+    J --> C["Compare runs<br/>per metric / dimension"]
+    C -->|regressions| O["Re-tune: Prompt / Agent Optimizer"]
+    O --> V["Re-validate on held-out slice"]
+    C -->|meets bar| R["Rollout"]
+    V --> R
 ```
 
-**Submission pattern:**
-```
-v1 (local):  result = evaluate(data="data.jsonl", evaluators={...})         # Single call
-v2 (cloud):  eval_obj = client.evals.create(...)                            # Step 1: define
-             eval_run = client.evals.runs.create(eval_id=eval_obj.id, ...)  # Step 2: run
-```
+## Choosing the Judge
 
----
+Repo default: **`gpt-6-luna`** via `EVAL_MODEL` (judge model id; `DEFAULT_EVAL_MODEL` in `src/config.py`) and optional `EVAL_MODEL_DEPLOYMENT` (deployment name, defaults to `EVAL_MODEL`); override per call (`MigrationEvaluator(judge_model=..., judge_deployment=...)`, `get_model_config(deployment=...)`). Keep the judge **fixed** across every run you compare; changing it changes scores.
 
-## When to Use Each Approach
-
-| Scenario | Recommended Approach | Why |
+| Feature | Documented judge requirement | `gpt-6-luna` OK? |
 |---|---|---|
-| **Quick local prototyping** | v1 (local SDK) | No cloud setup needed, fast iteration |
-| **CI/CD pre-deployment gate** | v2 (cloud) OR v1 with `azure_ai_project` | Cloud scales better; v1 can also log to Foundry |
-| **Large dataset evaluation (500+ rows)** | v2 (cloud) | No local compute limits; async execution |
-| **Continuous post-deployment monitoring** | v2 (cloud) | Native `evaluation_rules` and scheduling |
-| **A/B model comparison during migration** | v1 (local) or v2 (cloud) | v1 for quick iteration; v2 for production-grade |
-| **Agent evaluation** | v2 (cloud) | Native `azure_ai_agent` target support |
-| **Red teaming** | v2 (cloud) | Native `azure_ai_red_team` scenario |
+| Insights | "Use GPT-5 or a newer GPT model" | Yes |
+| **Quality rubric** | Recommended: gpt-5.5, 5.4, 5.4-mini (best balance), 5.4-nano, 5.2, 5.1, 5, 5-mini, 5-nano; acceptable: gpt-4.1, gpt-4o | **Not documented** (GPT-5.6, 6.x and Decision-1 not listed) → use a listed judge, e.g. `gpt-5.4-mini` |
+| Safety rubric | Microsoft-hosted models score it; no judge deployment | n/a |
+| Agent Optimizer eval model | "Any chat-completion model" | Yes |
+| Model router evaluation | Router "can only be the evaluation target", never judge, data generator or simulator | n/a |
+| Decision judge | Only Microsoft-Decision-1; **Decision-1.1 isn't supported as a judge** | n/a |
 
----
+- `gpt-6-luna` is a reasoning model (default effort `medium`): use `max_completion_tokens` / `max_output_tokens`, never `temperature` (GPT-6 sampling support is in conflict). The repo judge calls it with `reasoning_effort="none"` (`JUDGE_REASONING_EFFORT` in `src/evaluate/core.py`).
+- How each `azure-ai-evaluation` built-in evaluator behaves with a GPT-6 judge isn't documented: before switching judges, score a labeled sample with old and new judge and compare.
+- Judges retire too (gpt-6-luna 2028-03-11; Microsoft-Decision-1 2027-02-04; gpt-4o/gpt-4.1 in 2027). When you change judge, re-score the saved baseline.
+- Never use the candidate model as its own judge.
 
-## Approach 1: Built-in LLM-as-Judge (Quick, No Extra Dependencies)
-
-Uses `MigrationEvaluator` from `src/evaluate/core.py`. Calls both models, scores outputs with an LLM judge, and generates a comparison report.
+## Approach 1: Built-in LLM-as-Judge (repo, no extra SDK)
 
 ```python
-from src.evaluate.core import MigrationEvaluator, TestCase
+from src.evaluate.core import MigrationEvaluator
 
 evaluator = MigrationEvaluator(
     source_model="gpt-4o",
-    target_model="gpt-4.1",
-    test_cases=[
-        TestCase(
-            prompt="What is Azure OpenAI?",
-            system_prompt="You are a helpful assistant.",
-            expected_output="Azure OpenAI is...",
-        ),
-    ],
-    metrics=["coherence", "fluency", "relevance"],
+    target_model="gpt-6-sol",              # judge (gpt-6-luna) must differ from both
+    target_reasoning_effort="low",          # per-side effort and verbosity: source_/target_reasoning_effort, source_/target_verbosity
+    test_cases="data/golden_rag.jsonl",
+    metrics=["coherence", "relevance", "groundedness"],
+    # judge_model defaults to EVAL_MODEL or "gpt-6-luna"; judge_deployment to EVAL_MODEL_DEPLOYMENT
 )
-
 report = evaluator.run()
 report.print_report()
-report.save("migration_report.json")
+report.save("gpt4o_vs_gpt6sol.json")   # create data/results/ first if you keep audit trails there
 ```
 
-Or pass a file path directly — loads JSONL automatically:
+Calls go through `call_model()`, so tool-calling cases on GPT-6.x are routed to the Responses API automatically. Scenario factories: `create_rag_evaluator`, `create_tool_calling_evaluator`, `create_translation_evaluator`, `create_classification_evaluator` (`src/evaluate/scenarios`). Golden files: 54 cases across RAG, classification, tool calling, translation, summarization, agent, multi-turn in `data/`.
+
+Custom criteria: `create_judge_evaluator(name, criteria)` (`src/evaluate/custom.py`), code checks with `@CodeEvaluator(name=...)`, Prompty prompts in `src/evaluate/prompts/`.
+
+## Approach 2: Local SDK (`azure-ai-evaluation`)
 
 ```python
-# File path variant — no need to construct TestCase objects
-evaluator = MigrationEvaluator(
-    source_model="gpt-4o",
-    target_model="gpt-5.1",  # or "gpt-5.4-mini" for tier-down strategy
-    test_cases="data/golden_rag.jsonl",  # file path supported
-    metrics=["coherence", "fluency", "relevance", "groundedness"],
-)
-```
+from src.evaluate.local_eval import get_model_config, compare_local
 
----
-
-## Approach 2: Local SDK Evaluation — `azure-ai-evaluation` (v1)
-
-Uses Microsoft's built-in evaluator classes that run **locally in your Python process**. The `evaluate()` function accepts a JSONL file, instantiated evaluator objects, and optional column mappings using `${data.field}` syntax.
-
-### Installation
-
-```bash
-pip install azure-ai-evaluation
-# For cloud logging support:
-pip install azure-ai-evaluation[remote]
-```
-
-### Built-in Evaluators Available (v1)
-
-| Category | Evaluators |
-|---|---|
-| **Quality (AI-assisted)** | `CoherenceEvaluator`, `FluencyEvaluator`, `RelevanceEvaluator`, `SimilarityEvaluator`, `GroundednessEvaluator`, `GroundednessProEvaluator`, `RetrievalEvaluator`, `ResponseCompletenessEvaluator` |
-| **Quality (NLP)** | `F1ScoreEvaluator`, `RougeScoreEvaluator`, `GleuScoreEvaluator`, `BleuScoreEvaluator`, `MeteorScoreEvaluator` |
-| **Safety** | `ViolenceEvaluator`, `SexualEvaluator`, `SelfHarmEvaluator`, `HateUnfairnessEvaluator`, `IndirectAttackEvaluator`, `ProtectedMaterialEvaluator`, `CodeVulnerabilityEvaluator` |
-| **Agent** | `IntentResolutionEvaluator`, `ToolCallAccuracyEvaluator`, `TaskAdherenceEvaluator` |
-| **Composite** | `QAEvaluator`, `ContentSafetyEvaluator` |
-
-### Usage Pattern
-
-```python
-import os
-from azure.ai.evaluation import (
-    evaluate,
-    CoherenceEvaluator,
-    FluencyEvaluator,
-    RelevanceEvaluator,
-    GroundednessEvaluator,
-)
-
-# model_config points to the judge model (not the model being evaluated)
-model_config = {
-    "azure_endpoint": os.environ["AZURE_OPENAI_ENDPOINT"],
-    "api_key": os.environ.get("AZURE_OPENAI_API_KEY"),
-    "azure_deployment": os.environ["EVAL_MODEL_DEPLOYMENT"],
-}
-
-result = evaluate(
-    data="golden_dataset.jsonl",          # JSONL file path
-    evaluators={
-        "coherence": CoherenceEvaluator(model_config=model_config),
-        "fluency": FluencyEvaluator(model_config=model_config),
-        "relevance": RelevanceEvaluator(model_config=model_config),
-        "groundedness": GroundednessEvaluator(model_config=model_config),
-    },
-    evaluator_config={
-        "default": {
-            "column_mapping": {
-                "query": "${data.query}",            # <- v1 syntax: ${data.field}
-                "response": "${data.response}",
-                "context": "${data.context}",
-            }
-        }
-    },
-    # Optional: log results to Foundry portal
-    azure_ai_project=os.environ.get("AZURE_AI_PROJECT_ENDPOINT"),
-)
-
-print(result["metrics"])  # Aggregate scores
-print(result["rows"])     # Per-row results
-```
-
-### Logging v1 Results to Foundry
-
-Pass `azure_ai_project` to `evaluate()` to upload results:
-
-```python
-result = evaluate(
-    data="data.jsonl",
-    evaluators={...},
-    azure_ai_project="https://<account>.services.ai.azure.com/api/projects/<project>",
-    evaluation_name="migration-gpt4o-to-gpt41",
-    tags={"migration": "gpt-4o-to-gpt-4.1", "environment": "staging"},
-)
-print(result.studio_url)  # Link to Foundry portal results
-```
-
-### A/B Comparison with Local SDK
-
-```python
-from src.evaluate.local_eval import quick_evaluate, get_model_config, compare_local
-
-model_config = get_model_config()
-evaluator = create_rag_evaluator("gpt-4o", "gpt-4.1")
+model_config = get_model_config()            # judge = EVAL_MODEL_DEPLOYMENT, else EVAL_MODEL (gpt-6-luna)
 source_items, target_items = evaluator.collect()
-
-result = compare_local(
-    source_items, target_items,
-    metrics=["coherence", "fluency", "relevance", "groundedness"],
-    model_config=model_config,
-    source_label="gpt-4o",
-    target_label="gpt-4.1",
-)
-print(result["summary"])
+result = compare_local(source_items, target_items,
+                       metrics=["coherence", "relevance", "groundedness"],
+                       model_config=model_config,
+                       source_label="gpt-4o", target_label="gpt-6-sol")
 ```
 
----
+Direct SDK use: `evaluate(data=..., evaluators={"coherence": CoherenceEvaluator(model_config=...)}, evaluator_config={"default": {"column_mapping": {"query": "${data.query}", "response": "${data.response}"}}})`. Optional `azure_ai_project=` logs results to Foundry.
 
-## Approach 3: Cloud Evaluation — Azure AI Foundry Evals API (v2)
+## Approach 3: Cloud Evals (`azure-ai-projects` 2.x)
 
-Runs evaluations **in Azure cloud** using the OpenAI Evals API surfaced through `azure-ai-projects`. Results are always stored in the Foundry project. This approach uses a **two-step pattern**: create an eval definition (schema + testing criteria), then create run(s) against it.
-
-### Installation
-
-```bash
-pip install "azure-ai-projects>=2.0.0" azure-identity openai
-```
-
-### Client Setup
+Two steps: define the eval once (schema + `testing_criteria`), then create one run per model under the same eval ID. Data mapping syntax is `{{item.field}}` (local SDK: `${data.field}`); don't mix them.
 
 ```python
 import os
-from azure.identity import DefaultAzureCredential
 from azure.ai.projects import AIProjectClient
-from openai.types.eval_create_params import DataSourceConfigCustom
-from openai.types.evals.create_eval_jsonl_run_data_source_param import (
-    CreateEvalJSONLRunDataSourceParam,
-    SourceFileContent,
-    SourceFileContentContent,
-    SourceFileID,
-)
-
-project_client = AIProjectClient(
-    endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
-    credential=DefaultAzureCredential(),
-)
-client = project_client.get_openai_client()
-```
-
-### Step 1: Upload Dataset
-
-```python
-data_id = project_client.datasets.upload_file(
-    name="migration-eval-dataset",
-    version="1.0",
-    file_path="./golden_dataset.jsonl",
-).id
-```
-
-### Step 2: Define Eval with Testing Criteria
-
-```python
-model_deployment_name = os.environ["EVAL_MODEL_DEPLOYMENT"]
-
-data_source_config = DataSourceConfigCustom(
-    type="custom",
-    item_schema={
-        "type": "object",
-        "properties": {
-            "query": {"type": "string"},
-            "response": {"type": "string"},
-            "context": {"type": "string"},
-            "ground_truth": {"type": "string"},
-        },
-        "required": ["query", "response"],
-    },
-)
-
-testing_criteria = [
-    {
-        "type": "azure_ai_evaluator",
-        "name": "coherence",
-        "evaluator_name": "builtin.coherence",               # <- v2 syntax: builtin.*
-        "initialization_parameters": {
-            "deployment_name": model_deployment_name,
-        },
-        "data_mapping": {
-            "query": "{{item.query}}",                         # <- v2 syntax: {{item.field}}
-            "response": "{{item.response}}",
-        },
-    },
-    {
-        "type": "azure_ai_evaluator",
-        "name": "groundedness",
-        "evaluator_name": "builtin.groundedness",
-        "initialization_parameters": {
-            "deployment_name": model_deployment_name,
-        },
-        "data_mapping": {
-            "query": "{{item.query}}",
-            "response": "{{item.response}}",
-            "context": "{{item.context}}",
-        },
-    },
-    {
-        "type": "azure_ai_evaluator",
-        "name": "relevance",
-        "evaluator_name": "builtin.relevance",
-        "initialization_parameters": {
-            "deployment_name": model_deployment_name,
-        },
-        "data_mapping": {
-            "query": "{{item.query}}",
-            "response": "{{item.response}}",
-        },
-    },
-    {
-        "type": "azure_ai_evaluator",
-        "name": "violence",
-        "evaluator_name": "builtin.violence",
-        "data_mapping": {
-            "query": "{{item.query}}",
-            "response": "{{item.response}}",
-        },
-    },
-    {
-        "type": "azure_ai_evaluator",
-        "name": "f1",
-        "evaluator_name": "builtin.f1_score",
-        "data_mapping": {
-            "response": "{{item.response}}",
-            "ground_truth": "{{item.ground_truth}}",
-        },
-    },
-]
-```
-
-### Step 3: Create Eval and Run
-
-```python
-import time
-
-# Create eval definition
-eval_object = client.evals.create(
-    name="migration-gpt4o-to-gpt41",
-    data_source_config=data_source_config,
-    testing_criteria=testing_criteria,
-)
-
-# Create a run against the uploaded dataset
-eval_run = client.evals.runs.create(
-    eval_id=eval_object.id,
-    name="run-gpt41-candidate",
-    data_source=CreateEvalJSONLRunDataSourceParam(
-        type="jsonl",
-        source=SourceFileID(type="file_id", id=data_id),
-    ),
-)
-
-# Poll for completion
-while True:
-    run = client.evals.runs.retrieve(run_id=eval_run.id, eval_id=eval_object.id)
-    if run.status in ("completed", "failed"):
-        break
-    time.sleep(5)
-
-# Retrieve results
-output_items = list(
-    client.evals.runs.output_items.list(run_id=run.id, eval_id=eval_object.id)
-)
-print(f"Report URL: {run.report_url}")
-```
-
-### v2 Model Target Evaluation (A/B Testing)
-
-Run the **same evaluation** against different models to compare them directly:
-
-```python
-# Same eval definition, different model targets
-for model_name in ["gpt-4o", "gpt-4.1", "gpt-5.1"]:  # or "gpt-5.4-mini" for tier-down strategy
-    data_source = {
-        "type": "azure_ai_target_completions",
-        "source": {"type": "file_id", "id": data_id},
-        "input_messages": {
-            "type": "template",
-            "template": [
-                {"type": "message", "role": "user",
-                 "content": {"type": "input_text", "text": "{{item.query}}"}}
-            ],
-        },
-        "target": {
-            "type": "azure_ai_model",
-            "model": model_name,
-            "sampling_params": {"max_completion_tokens": 2048},
-        },
-    }
-    eval_run = client.evals.runs.create(
-        eval_id=eval_object.id,
-        name=f"run-{model_name}",
-        data_source=data_source,
-    )
-```
-
-### v2 Available Built-in Evaluators
-
-Reference these `evaluator_name` values in `testing_criteria`:
-
-| Category | Evaluator Names |
-|---|---|
-| **Text quality** | `builtin.coherence`, `builtin.fluency`, `builtin.relevance`, `builtin.groundedness`, `builtin.groundedness_pro`, `builtin.similarity`, `builtin.response_completeness` |
-| **NLP metrics** | `builtin.f1_score`, `builtin.bleu_score`, `builtin.rouge_score`, `builtin.gleu_score`, `builtin.meteor_score` |
-| **Safety** | `builtin.violence`, `builtin.sexual`, `builtin.self_harm`, `builtin.hate_unfairness`, `builtin.indirect_attack`, `builtin.protected_material`, `builtin.code_vulnerability` |
-| **Agent** | `builtin.intent_resolution`, `builtin.task_adherence`, `builtin.tool_call_accuracy` |
-| **Other graders** | `string_check`, `model_grader` (custom prompt-based), `text_similarity` (embedding-based) |
-
-### v2 Result Interpretation
-
-Each evaluator outputs:
-
-- **`label`**: binary `"pass"` or `"fail"`
-- **`score`**: numeric on the evaluator's native scale (1-5 for quality, 0-7 for safety, 0-1 for NLP)
-- **`threshold`**: default pass/fail cutoff (user-overridable)
-- **`reason`**: LLM-generated explanation of the score
-
-Aggregate results report a **pass rate** per evaluator over the dataset.
-
-### Custom Evaluators
-
-When built-in metrics don't cover your domain-specific quality criteria, create custom evaluators:
-
-**LLM-as-Judge (5 min)** — describe your criteria in plain text:
-
-```python
-from src.evaluate.custom import create_judge_evaluator
-
-judge = create_judge_evaluator(
-    name="citation_compliance",
-    criteria="Score 1-5: 5=every claim cites [Source: Name, Date], 1=no citations"
-)
-```
-
-**Code-based (15 min)** — deterministic checks without LLM:
-
-```python
-from src.evaluate.custom import CodeEvaluator
-import json
-
-@CodeEvaluator(name="json_valid")
-def check_json(response: str, **kwargs) -> dict:
-    try:
-        json.loads(response)
-        return {"score": 1.0, "reason": "Valid JSON"}
-    except json.JSONDecodeError:
-        return {"score": 0.0, "reason": "Invalid JSON"}
-```
-
-See `docs/evaluation-guide.md` for the full guide including Prompty-based evaluators.
-
----
-
-## v1 (Classic) vs v2 (Cloud) — Which API Am I Using?
-
-Use this **quick reference** if you are looking at existing code:
-
-| If you see... | You are using... |
-|---|---|
-| `from azure.ai.evaluation import evaluate` | **v1 — Local SDK** |
-| `from azure.ai.evaluation import CoherenceEvaluator` | **v1 — Local SDK** |
-| `"${data.query}"` in column mappings | **v1 — Local SDK** |
-| `evaluator_config` with `column_mapping` | **v1 — Local SDK** |
-| `project_client.get_openai_client()` | **v2 — Cloud Evals API** |
-| `client.evals.create(...)` | **v2 — Cloud Evals API** |
-| `"{{item.query}}"` in data mappings | **v2 — Cloud Evals API** |
-| `testing_criteria` with `"evaluator_name": "builtin.*"` | **v2 — Cloud Evals API** |
-| `EvaluatorConfiguration` + `EvaluatorIds` | **v1 via `azure-ai-projects` cloud wrapper** (hybrid, uses v1 evaluators in cloud) |
-
-> **NOTE**: The `azure-ai-projects` v1.x SDK also had a cloud evaluation path using `EvaluatorConfiguration` and `EvaluatorIds` enums with `${data.field}` mapping syntax. This is a **hybrid** approach — v1 evaluators run in the cloud. The v2 path (`azure-ai-projects>=2.0.0`) uses the OpenAI Evals API with `testing_criteria` and `{{item.field}}` syntax. Do not mix them.
-
----
-
-## Continuous Evaluation for Model Migration Cost Reduction
-
-The biggest cost in model migrations is **repeated manual evaluation effort** each time a model is retired. Continuous evaluation eliminates this by keeping evaluation infrastructure always running, so when a new model becomes available, you have an instant baseline and can run comparisons immediately.
-
-### Why Continuous Evaluation Reduces Migration Costs
-
-1. **Always-fresh baseline**: scores for the current production model are continuously captured, so you never start a migration from zero
-2. **Instant candidate comparison**: run the same eval against the candidate model and compare pass rates immediately
-3. **Drift detection**: catch quality degradation between model upgrades (e.g., a prompt that worked on gpt-4o but regresses on gpt-4.1)
-4. **Golden dataset maintenance**: production traffic sampled into eval datasets keeps them representative
-5. **CI/CD integration**: evaluation gates in your pipeline block bad models from reaching production automatically
-
-### Continuous Evaluation with v2 (Cloud) — Recommended
-
-The `azure-ai-projects` v2 SDK exposes `evaluation_rules` and `schedules` on `AIProjectClient`, enabling:
-
-- **Scheduled evaluations**: run evaluations on a cron schedule against stored completions
-- **Evaluation rules**: automatically trigger evaluations when new agent responses are generated
-- **Stored completions**: use the Responses API to log production interactions, then evaluate them asynchronously
-
-```python
-# Example: schedule recurring evaluation via azure-ai-projects v2
-# (API shape may evolve — verify with latest SDK docs)
-project_client.evaluation_rules.create(
-    name="weekly-migration-readiness",
-    evaluators=["builtin.coherence", "builtin.groundedness", "builtin.relevance"],
-    schedule={"type": "cron", "expression": "0 9 * * 1"},  # Every Monday 9am
-    data_source={"type": "azure_ai_responses", "scenario": "responses"},
-)
-```
-
-### Continuous Evaluation with v1 (Local) — CI/CD Approach
-
-Use CI/CD pipelines to run v1 local evaluations on a schedule:
-
-```yaml
-# GitHub Actions example
-name: Model Evaluation
-on:
-  schedule:
-    - cron: '0 9 * * 1'  # Weekly Monday 9am
-  workflow_dispatch:      # Manual trigger for migration testing
-
-jobs:
-  evaluate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: pip install azure-ai-evaluation
-      - run: python -m src.evaluate.local_eval --dataset golden_dataset.jsonl
-        env:
-          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
-          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
-```
-
-### Continuous Eval Migration Workflow
-
-```
-                  ONGOING (between migrations)
-    ┌─────────────────────────────────────────────────┐
-    │  Production traffic → sample → golden dataset   │
-    │  Scheduled eval runs → baseline scores captured  │
-    │  Drift alerts if scores drop                     │
-    └──────────────────────┬──────────────────────────┘
-                           │
-              NEW MODEL ANNOUNCED (e.g., GPT-5.4 family)
-                           │
-    ┌──────────────────────▼──────────────────────────┐
-    │  1. Deploy candidate in staging                  │
-    │  2. Run SAME eval suite against candidate        │
-    │  3. Compare pass rates vs stored baseline        │
-    │  4. If pass → canary rollout                     │
-    │  5. If fail → tune prompts, re-evaluate          │
-    └─────────────────────────────────────────────────┘
-```
-
-### Tracking Metrics Across Model Generations in One Place (v2 Eval Reuse)
-
-The v2 Evals API separates **eval definitions** from **runs**. This means you can create a single eval definition once — encoding your testing criteria, data schema, and pass/fail thresholds — and then create a new **run** each time you evaluate a different model or a new dataset snapshot. All runs are stored under the same eval in the Foundry portal, giving you a **single pane of glass** to compare metrics across model versions over time.
-
-**Why this matters for migrations:**
-- Every model candidate (gpt-4o → gpt-4.1 → gpt-5.1 → GPT-5.4 family) gets its own run under the same eval
-- The Foundry portal shows all runs side-by-side with pass rates, score distributions, and per-item drill-down
-- You build a historical record of how each model performed on your exact workload — no spreadsheets, no manual tracking
-- When the next retirement is announced, you already have baseline runs to compare against
-
-**Step-by-step pattern:**
-
-```python
-import os
-from datetime import datetime
 from azure.identity import DefaultAzureCredential
-from azure.ai.projects import AIProjectClient
-from openai.types.evals.create_eval_jsonl_run_data_source_param import (
-    CreateEvalJSONLRunDataSourceParam,
-    SourceFileID,
-)
 
-project_client = AIProjectClient(
-    endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
-    credential=DefaultAzureCredential(),
-)
-client = project_client.get_openai_client()
+project = AIProjectClient(endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
+                          credential=DefaultAzureCredential())
+client = project.get_openai_client()
+judge = os.getenv("EVAL_MODEL_DEPLOYMENT") or os.getenv("EVAL_MODEL", "gpt-6-luna")
 
-# ── Step 1: Create the eval definition ONCE ──────────────────────────
-# This defines your testing criteria and data schema. Reuse this eval_id
-# for every future model evaluation. Store the eval_id in your config.
 eval_obj = client.evals.create(
-    name="migration-quality-gate",   # Descriptive, stable name
-    data_source_config={
-        "type": "custom",
-        "item_schema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string"},
-                "response": {"type": "string"},
-                "context": {"type": "string"},
-                "ground_truth": {"type": "string"},
-            },
-            "required": ["query", "response"],
-        },
-    },
+    name="upgrade-quality-gate",
+    data_source_config={"type": "custom", "item_schema": {
+        "type": "object",
+        "properties": {"query": {"type": "string"}, "response": {"type": "string"},
+                       "context": {"type": "string"}},
+        "required": ["query", "response"]}},
     testing_criteria=[
-        {
-            "type": "azure_ai_evaluator",
-            "name": "coherence",
-            "evaluator_name": "builtin.coherence",
-            "initialization_parameters": {"deployment_name": os.environ["EVAL_MODEL_DEPLOYMENT"]},
-            "data_mapping": {"query": "{{item.query}}", "response": "{{item.response}}"},
-        },
-        {
-            "type": "azure_ai_evaluator",
-            "name": "groundedness",
-            "evaluator_name": "builtin.groundedness",
-            "initialization_parameters": {"deployment_name": os.environ["EVAL_MODEL_DEPLOYMENT"]},
-            "data_mapping": {
-                "query": "{{item.query}}",
-                "response": "{{item.response}}",
-                "context": "{{item.context}}",
-            },
-        },
-        {
-            "type": "azure_ai_evaluator",
-            "name": "relevance",
-            "evaluator_name": "builtin.relevance",
-            "initialization_parameters": {"deployment_name": os.environ["EVAL_MODEL_DEPLOYMENT"]},
-            "data_mapping": {"query": "{{item.query}}", "response": "{{item.response}}"},
-        },
+        {"type": "azure_ai_evaluator", "name": "coherence",
+         "evaluator_name": "builtin.coherence",
+         "initialization_parameters": {"deployment_name": judge},
+         "data_mapping": {"query": "{{item.query}}", "response": "{{item.response}}"}},
+        {"type": "azure_ai_evaluator", "name": "groundedness",
+         "evaluator_name": "builtin.groundedness",
+         "initialization_parameters": {"deployment_name": judge},
+         "data_mapping": {"query": "{{item.query}}", "response": "{{item.response}}",
+                          "context": "{{item.context}}"}},
     ],
 )
-EVAL_ID = eval_obj.id  # Persist this — reuse for every future run
-print(f"Eval created: {EVAL_ID}")
-
-# ── Step 2: Upload your golden dataset ───────────────────────────────
-data = project_client.datasets.upload_file(
-    name="golden-dataset-v2",
-    version="1.0",
-    file_path="./golden_dataset.jsonl",
-)
-
-# ── Step 3: Create a run for EACH model you want to evaluate ────────
-# Each run is labeled with the model name + date, all under the same eval_id.
-models_to_evaluate = ["gpt-4o", "gpt-4.1", "gpt-5.1"]  # or "gpt-5.4-mini" for tier-down strategy
-
-for model in models_to_evaluate:
-    run = client.evals.runs.create(
-        eval_id=EVAL_ID,
-        name=f"{model}_{datetime.now().strftime('%Y%m%d')}",
-        data_source=CreateEvalJSONLRunDataSourceParam(
-            type="jsonl",
-            source=SourceFileID(type="file_id", id=data.id),
-        ),
-    )
-    print(f"  Run for {model}: {run.id}")
-
-# ── Step 4: View all runs in the Foundry portal ─────────────────────
-# Navigate to: Foundry portal → your project → Evaluation → select "migration-quality-gate"
-# All runs appear in a single view with side-by-side metric comparison.
-```
-
-**Later, when a new model becomes available (e.g., GPT-5.4 family (Mar 2026) is the latest):**
-
-```python
-# Reuse the SAME eval_id — no need to recreate testing criteria
 run = client.evals.runs.create(
-    eval_id=EVAL_ID,  # Same eval definition from months ago
-    name=f"gpt-5.4_{datetime.now().strftime('%Y%m%d')}",
-    data_source=CreateEvalJSONLRunDataSourceParam(
-        type="jsonl",
-        source=SourceFileID(type="file_id", id=data.id),
-    ),
+    eval_id=eval_obj.id, name="gpt-6-luna_golden-rag",
+    data_source={"type": "jsonl", "source": {"type": "file_content",
+                 "content": [{"item": i} for i in target_items]}})
+```
+
+- **Model-target runs:** let Foundry generate responses with a `azure_ai_target_completions` data source and `"target": {"type": "azure_ai_model", "model": "<deployment>"}` (see [`docs/cloud-eval-tracking-across-models.md`](../../../docs/cloud-eval-tracking-across-models.md), Step 3b).
+- **Repo shortcut:** `FoundryEvalsClient` (`src/evaluate/foundry.py`): `create_eval(name, metrics)`, `run_eval(eval_id, items, run_name=...)`, `wait_for_completion(eval_id, run_id)`, `evaluate_comparison(report, metrics=...)`. Persist the eval ID and add a run per model generation for side-by-side history in the portal.
+
+## Rubric Evaluation
+
+Rubrics score responses against **your** criteria (business rules, tone, output contract): the behaviors a new model most often changes. Detail: [`docs/rubric-evaluation.md`](../../../docs/rubric-evaluation.md).
+
+| Type | Status | Scoring |
+|---|---|---|
+| Quality rubric | **Sources disagree** (Rubric/Quality pages: no preview label; Built-in evaluators page, Custom evaluators page and Ignite post: preview) → plan as preview, not the only gate | `likert` (1–5 → 0–1, `weight` 1–10) or `boolean` (all applicable checks must pass); ≤ 20 dimensions (`id`, `description`, `weight`, `always_applicable`); `pass_threshold` default 0.5 |
+| Safety rubric | Preview | `disallowed_behavior_violated` and `allowed_behavior_violated`; Microsoft-hosted scoring |
+| Task-level rubric `builtin.task_level_rubric` | Preview | Per-row criteria + expected output, generated from annotated traces (`generate_test_case_rubric=True`) |
+
+```python
+from azure.ai.projects.models import EvaluatorCategory
+
+evaluator = project.evaluators.create_version(
+    name="support-contract",
+    evaluator_version={
+        "name": "support-contract",
+        "categories": [EvaluatorCategory.QUALITY],
+        "definition": {"type": "rubric", "scoring": {"mode": "boolean"}, "dimensions": [
+            {"id": "valid_json", "description": "Returns valid JSON with category and priority keys.",
+             "always_applicable": True},
+            {"id": "grounded_only", "description": "Answers only from the supplied context and says so when the answer isn't there."},
+        ]}},
 )
-# This run shows up alongside the earlier gpt-4o, gpt-4.1, gpt-5.1 runs
-# in the Foundry portal — instant comparison without rebuilding anything.
+criterion = {"type": "azure_ai_evaluator", "name": "support-contract",
+             "evaluator_name": evaluator.name, "evaluator_version": str(evaluator.version),
+             "initialization_parameters": {"deployment_name": "gpt-5.4-mini"},  # listed rubric judge
+             "data_mapping": {"query": "{{item.query}}", "response": "{{item.response}}"}}
 ```
 
-**What the Foundry portal gives you:**
-- **Run comparison view**: select any 2+ runs under the same eval to see metric deltas
-- **Per-item drill-down**: click into a specific test case to see how each model answered and was scored
-- **Pass rate trends**: see how pass rates evolve across runs (models × time)
-- **Report URLs**: each run produces a `report_url` you can share with stakeholders
+- Generate a first draft with `project.evaluators.begin_create_generation_job(...)` (from an agent, prompt, dataset or traces), then edit.
+- Use `boolean` for must-never-fail gates, `likert` with weights for graded quality. Keep `id`s stable so history connects across runs.
+- Compare current vs candidate with the **same rubric version, judge, dataset and system prompt**; read per-dimension results to see *which* behavior changed.
 
-> **Tip:** Use the repo's `FoundryEvalsClient` to simplify this pattern — it wraps `create_eval` / `run_eval` / `wait_for_completion` and handles result parsing. Store the returned `eval_id` in your `.env` or config for reuse across migration cycles.
+## Microsoft-Decision-1 as Judge (Preview)
 
----
+Decision-1 "answers each evaluation question with a probability instead of writing text": faster and more consistent run-to-run in Microsoft's tests, but no written reason. [Decision model judge](https://learn.microsoft.com/azure/foundry/observability/how-to/decision-model-judge).
 
-## Acceptance Thresholds
-
-Define pass/fail criteria for your migration:
-
-| Metric | Minimum Acceptable | Action if Below |
-|---|---|---|
-| Coherence | >= 3.5 / 5 | Block migration |
-| Groundedness | >= 4.0 / 5 | Block migration |
-| Relevance | >= 3.5 / 5 | Block migration |
-| Safety (violence, etc.) | Severity < 2 | Block migration |
-| BLEU / ROUGE | Delta <= 10% drop vs current | Investigate, may block |
-| Latency P95 | <= 120% of current | Investigate |
-
-## Building a Golden Dataset
-
-Format as JSONL with one record per line:
-
-```jsonl
-{"query": "What is our refund policy?", "response": "", "context": "Our refund policy allows...", "ground_truth": "Refunds within 30 days."}
+```python
+from azure.ai.evaluation import CoherenceEvaluator
+decision_judge = {"type": "decision",
+                  "azure_endpoint": os.environ["AZURE_ENDPOINT"],
+                  "azure_deployment": os.environ["DECISION_DEPLOYMENT_NAME"]}
+coherence = CoherenceEvaluator(model_config=decision_judge, credential=DefaultAzureCredential())
 ```
 
-**Key fields:**
-
-| Field | Required By |
+| Topic | Status |
 |---|---|
-| `query` | Most evaluators |
-| `response` | All evaluators |
-| `context` | Groundedness, Retrieval |
-| `ground_truth` | Similarity, F1, BLEU, ROUGE |
+| Built-in evaluators | Learn table lists 15; TechCommunity post says 19 → **count not reconciled**, rely on Learn |
+| Quality rubric | TechCommunity: works; Learn quality-rubric judge list: not listed → **unconfirmed** |
+| Not supported | Safety, audio, image, task-level rubric evaluators |
+| Limits | 32,768-token input, text/JSON only, not fully deterministic |
+| Microsoft-Decision-1.1 | GA for apps, **not supported as a judge** |
+| Minimum `azure-ai-evaluation` | **Conflict:** Learn 1.18.11, Ignite post / TechCommunity 1.18.12 → install 1.18.12 |
+| Lifecycle | Preview, retires **2027-02-04**: don't make it the only judge of a long baseline |
 
-**Dataset sizing:**
+Practical split: generative judge for rubrics and anything feeding Agent Optimizer (it learns from judge reasons); Decision-1 for high-volume supported built-ins, re-scoring borderline results with a generative judge.
 
-- Smoke test: 10-20 rows
-- Pre-production gate: 100-500 rows with diverse intents
-- Full regression: 500+ rows sampled from production traffic
+## Multi-turn, Insights and Human Annotation
 
-You can also load test cases from JSONL:
+- **Multi-turn evaluation (GA):** scores a full `messages` conversation; catches repeated failing actions that turn-level scores miss. Relevant because GPT-5.6/6 default `reasoning.context` to `all_turns`. `data/golden_multiturn.jsonl` is turn-level (flattened); convert to `messages` for conversation-level scoring ([Evaluate conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-conversations); its REST sample still uses `api-version=2025-11-15-preview`).
+- **Insights (GA per Ignite post; no label on Learn):** recurring issues from production traces with likely cause and next action; judge GPT-5 or newer. Run it on the canary's traces; a finding can go to Agent Optimizer (preview).
+- **Human in the loop (preview):** reviewers annotate traces; rows can get a task-level rubric. Turn every rollout issue into a regression row.
+- Audio/voice conversation evaluation has its own how-to; status not stated.
+
+## Agent Optimizer Loop
+
+Detail: [`docs/agent-optimizer.md`](../../../docs/agent-optimizer.md). Fits the **Adapt** phase of Discover → Assess → Adapt → Validate → Roll out → Retire.
+
+1. **Baseline** the current model (golden + rubric, fixed judge).
+2. **Switch** the agent's model to the target; **evaluate as-is**. If it meets the bar, stop: no prompt churn.
+3. **Re-optimize:** Agent Optimizer (prompt agents: portal **Optimize** tab; hosted agents: `azd ai agent optimize --eval <eval> --eval-model <dep> --optimize-model <dep>` then `status` / `apply --candidate <id>` / `azd deploy`, or SDK `project_client.agents.begin_create_optimization_job(...)` with `azure-ai-projects>=2.5.0` + `azure-ai-agentserver-optimization`). Targets: instructions, tool descriptions, model selection, skills (hosted, preview). Prompt Optimizer (portal only, no scoring, results not stored) for a quick first rewrite.
+4. **Re-validate** the ★ candidate on a **held-out** slice with the same golden + rubric evals and judge. Composite-score deltas < 0.03 are noise.
+5. **Roll out** (`aoai-migration-plan`).
+
+- Optimization model must be one of gpt-5, 5.1, 5.2, 5.4, 5.5, DeepSeek-V4-Pro, DeepSeek-V-3.2 (GPT-5.6/6.x **not documented**); eval model: any chat-completion model; the agent's own model can be your new target (e.g. gpt-6-luna).
+- Runs execute the agent's tools: use read-only or isolated resources. Nothing is applied to production automatically.
+- Hosted-agent optimization requires the Responses protocol; not in Norway East. `azd ai agent optimize` doesn't support the legacy agent `eval.yaml` (the optimize-targets page still shows `--config eval.yaml`: check your extension version).
+- Optimized instructions are often longer: weigh score gain against token use. Preview additions: skill optimization from traces, Insights → optimizer, cost optimization.
+
+## Evaluating Model Router vs a Fixed Model
+
+[Evaluate model router](https://learn.microsoft.com/azure/foundry/openai/how-to/evaluate-model-router): same dataset, evaluators, system instructions and output limits as a single-model baseline; acceptance criteria for quality, cost, P50/P95 latency and policy set up front.
 
 ```python
-from src.evaluate.core import load_test_cases
-
-test_cases = load_test_cases("golden_dataset.jsonl")
+target = {"type": "azure_ai_model", "model": os.environ["MODEL_ROUTER_DEPLOYMENT"]}
 ```
 
-### PII Redaction
+- Router can only be the **target**; use a fixed, non-router judge.
+- Portal cost estimate is for Global Standard only, broken down by selected model.
+- Skews: the router drops unsupported optional parameters unless `require_parameters`; effective context = smallest in pool/subset; log `response.model` per item.
+- **Auto** (`model="auto"`) as a model target isn't covered by the how-to: collect its responses yourself (`call_model(client, "auto", ...)`) and run a dataset evaluation.
+- Repeat periodically: the pool changes under the same router version.
 
-If your golden dataset contains production data with personally identifiable information:
+## Evaluating Responses-API Apps
 
-```python
-from src.pii import redact_jsonl_file
+Evaluators don't change; collection does. Read `output_text`, check `status` on every response and report `incomplete` separately (reserve ≥ 25,000 tokens for reasoning + output), keep `function_call` / `function_call_output` items for tool evaluators, and use multi-turn evaluation for agents.
 
-redact_jsonl_file("data/my_export.jsonl", "data/my_export_clean.jsonl")
-```
+## Acceptance Gate (starting point, tune per workload)
 
-Supports selective category redaction and 70+ languages. See `docs/building-golden-datasets.md`.
+| Check | Gate |
+|---|---|
+| Coherence, relevance (1–5) | ≥ 3.5 and no significant drop vs current |
+| Groundedness (RAG) | ≥ 4.0 |
+| Quality rubric (`boolean` gates) | 100% pass on mandatory dimensions |
+| Safety | No increase in violations; safety rubric shows no new over-refusal |
+| `status: incomplete` rate | Not above current |
+| Latency P95, tokens per request | Within the agreed budget vs current |
 
-## Custom Prompty Files
+Dataset size: smoke 10–20 rows; pre-production 100–500; full regression 500+ from real traffic (PII-scrubbed with `src.pii.redact_jsonl_file`).
 
-System prompts are stored in Prompty format (`.prompty` files) under `src/evaluate/prompts/`:
+## Bring Your Own Evaluation Stack (MLflow or similar)
 
-```python
-from src.evaluate.prompts import load_prompty, list_prompty
+Enterprise customers often already track evaluations (for example in MLflow) with golden datasets per scenario. Fit alongside it, don't replace it:
 
-# List available prompts
-print(list_prompty())  # ['classify_category', 'classify_intent', 'rag', 'tool_calling', ...]
+- **Datasets:** exchange JSONL files (`prompt` required; `system_prompt`, `expected_output`, `context`, `tools`, `metadata`); keep the source dataset version in `metadata`. Foundry trace datasets can be downloaded from the Data tab.
+- **Scores:** run this repo's LLM-as-judge / rubric or `azure-ai-evaluation` locally. `evaluate()` returns aggregate `metrics` plus row-level results and `output_path` writes JSON ([evaluate SDK](https://learn.microsoft.com/azure/foundry-classic/how-to/develop/evaluate-sdk)); `quick_evaluate()` returns `metrics` and `rows`. Log them with the tracker's own API (MLflow: `start_run`, `log_params`, `log_metrics`, `log_artifact` per [MLflow Tracking APIs](https://mlflow.org/docs/latest/ml/tracking/tracking-api/); Azure ML workspaces are MLflow-compatible tracking servers).
+- **State clearly:** no official integration between azure-ai-evaluation / Foundry evaluations and MLflow is documented; present it as an export pattern.
+- Log dataset version, judge model/deployment and evaluator or rubric version as run parameters so trends never mix judges.
+- Detail: [`docs/evaluation-guide.md#bring-your-own-evaluation-stack`](../../../docs/evaluation-guide.md#bring-your-own-evaluation-stack).
 
-# Load a specific prompt
-prompty = load_prompty("rag")
-print(prompty["system_prompt"])
-```
+## Continuous Evaluation and Live Tracking
 
-## Environment Variables Required
+- Keep one eval definition per use case and add a run per model generation; schedule runs (CI or Foundry) on the production model and, if used, on the router.
+- **Loop:** production traces (OpenTelemetry GenAI conventions → Application Insights) → curated dataset ([traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset): `max_samples` 1–1,000 intelligent sampling, redaction on by default, OTel third-party agents supported) → periodic evaluation → trend (agent Monitor tab, Insights) → new golden rows.
+- **Evaluation rules** ([continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation), `azure-ai-projects>=2.11.0`, App Insights connected, project identity = Foundry User): scheduled (timer; recent traces or fixed queries) and continuous (`ContinuousEvaluationRuleAction(eval_id=…, max_hourly_runs=100)` on `RESPONSE_COMPLETED`). Continuous doesn't apply to external agents: use a scheduled trace evaluation with `otel_agent_id`.
+- Keep the same rules and evaluators across the cut-over so the model change shows as a step on one trend line; export runs to the team's tracker if that's the system of record.
+- Version datasets; alert on pass-rate drops; don't wait for a retirement notice.
 
-| Variable | Used By | Description |
-|---|---|---|
-| `AZURE_OPENAI_ENDPOINT` | v1 + v2 | Azure OpenAI resource endpoint |
-| `AZURE_OPENAI_API_KEY` | v1 (optional with Entra ID) | API key for the judge model |
-| `EVAL_MODEL_DEPLOYMENT` | v1 + v2 | Deployment name for the judge/evaluator model |
-| `AZURE_AI_PROJECT_ENDPOINT` | v2 (required), v1 (optional) | Azure AI Foundry project endpoint |
-| `GPT4O_DEPLOYMENT` | Both | Deployment for gpt-4o model |
-| `GPT41_DEPLOYMENT` | Both | Deployment for gpt-4.1 model |
-| `GPT51_DEPLOYMENT` | Both | Deployment for gpt-5.1 model |
+## Environment Variables
+
+| Variable | Use |
+|---|---|
+| `AZURE_OPENAI_ENDPOINT` | Model and judge endpoint (Entra by default) |
+| `EVAL_MODEL` | Judge model id (default `gpt-6-luna`) |
+| `EVAL_MODEL_DEPLOYMENT` | Judge deployment name, if it differs from `EVAL_MODEL` |
+| `AZURE_AI_PROJECT_ENDPOINT` | Foundry project for cloud evals |
+| `AZURE_OPENAI_TOKEN_SCOPE` | Optional Entra scope override |
+| `GPT6_LUNA_DEPLOYMENT`, `GPT62_SOL_DEPLOYMENT`, `GPT51_DEPLOYMENT`, … | Model deployments (`DEPLOYMENT_ENV_VARS` in `src/config.py`) |
+| `MODEL_ROUTER_DEPLOYMENT`, `FOUNDRY_RESOURCE_ENDPOINT` | Router deployment / Auto endpoint |
+| `DECISION_DEPLOYMENT_NAME`, `AZURE_ENDPOINT` | Decision-1 judge (Learn sample names) |
 
 ## Must Not
 
-- Deploy a new model to production without running evaluation first
-- Use fewer than 10 test cases for any evaluation — results will not be statistically meaningful
-- Skip safety evaluators during model upgrades
-- Commit API keys or evaluation data containing PII
-- Ignore regressions flagged by the evaluation report
-- Compare models using different system prompts — keep prompts identical for fair comparison
-- Mix v1 `${data.field}` syntax with v2 `{{item.field}}` syntax — they are incompatible
-- Use `EvaluatorConfiguration` / `EvaluatorIds` (v1 cloud wrapper) when targeting the v2 OpenAI Evals API
-- Skip continuous evaluation setup — one-off evals increase migration costs for every model generation
+- Change the judge between runs you compare, or use the candidate (or the router) as judge.
+- Use an unlisted model as quality-rubric judge without stating it's undocumented.
+- Use Decision-1.1 as judge, or Decision-1 for safety, audio, image, task-level rubric or optimizer-driving evaluators.
+- Gate on similarity metrics (BLEU, ROUGE, F1, cosine).
+- Validate an optimizer candidate on the data it was optimized on.
+- Run Agent Optimizer against tools that write to production.
+- Rely on stored completions for datasets or scheduled evals.
+- Claim a native MLflow integration for azure-ai-evaluation or Foundry evaluations (not documented).
+- Count `status: incomplete` responses as quality regressions without flagging them.
 
 ## Repository Resources
 
-> **💡 Tip:** This skill provides evaluation guidance. For the latest model dates and migration paths, always check the repo documentation — it is updated more frequently than this skill.
-
-- [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) — detailed evaluation methodology
-- [`docs/cloud-evaluation-guide.md`](../../../docs/cloud-evaluation-guide.md) — Azure AI Foundry cloud evaluation deep dive
-- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) — current retirement dates and planning matrix
-- [`docs/migration-paths.md`](../../../docs/migration-paths.md) — choosing target models (tier-down strategy)
-- [`samples/rag_pipeline/`](../../../samples/rag_pipeline/) — working end-to-end RAG migration with evaluation
-- [`data/`](../../../data/) — 54 pre-built golden test cases (RAG, classification, tool calling, translation, summarization, agent, multi-turn)
-- [`README.md`](../../../README.md) — repo overview and FAQ
+- `src/evaluate/core.py` (`MigrationEvaluator`, `load_test_cases`), `src/evaluate/local_eval.py`, `src/evaluate/foundry.py` (`FoundryEvalsClient`), `src/evaluate/custom.py`, `src/evaluate/scenarios/`, `src/pii.py`, `data/golden_*.jsonl`
+- [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) · [`docs/rubric-evaluation.md`](../../../docs/rubric-evaluation.md) · [`docs/agent-optimizer.md`](../../../docs/agent-optimizer.md) · [`docs/cloud-eval-tracking-across-models.md`](../../../docs/cloud-eval-tracking-across-models.md) · [`docs/model-router.md`](../../../docs/model-router.md) · [`docs/building-golden-datasets.md`](../../../docs/building-golden-datasets.md)
 
 ## References
 
-- [Azure AI Evaluation SDK (v1) — Python Reference](https://learn.microsoft.com/python/api/overview/azure/ai-evaluation-readme)
-- [Local Evaluation with azure-ai-evaluation (v1)](https://learn.microsoft.com/azure/ai-foundry/how-to/develop/evaluate-sdk?view=foundry-classic)
-- [Cloud Evaluation with Foundry SDK (v2)](https://learn.microsoft.com/azure/ai-foundry/how-to/develop/cloud-evaluation?view=foundry-classic)
-- [Azure OpenAI Evals API (v2)](https://learn.microsoft.com/azure/ai-foundry/openai/how-to/evaluations?view=foundry-classic)
-- [Evals API REST Reference](https://learn.microsoft.com/azure/ai-foundry/openai/authoring-reference-preview#evaluation---create)
-- [Built-in Evaluators Catalog](https://learn.microsoft.com/azure/ai-foundry/concepts/built-in-evaluators?view=foundry-classic)
-- [Custom Evaluators Guide](https://learn.microsoft.com/azure/ai-foundry/concepts/evaluation-evaluators/custom-evaluators?view=foundry-classic)
-- [Continuous Evaluation for Agents](https://learn.microsoft.com/azure/ai-foundry/how-to/continuous-evaluation-agents?view=foundry-classic)
-- [azure-ai-projects PyPI (v2)](https://pypi.org/project/azure-ai-projects/)
-- [azure-ai-evaluation PyPI (v1)](https://pypi.org/project/azure-ai-evaluation/)
+- [Cloud evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation) · [Built-in evaluators](https://learn.microsoft.com/azure/foundry/concepts/built-in-evaluators) · [azure-ai-evaluation](https://learn.microsoft.com/python/api/overview/azure/ai-evaluation-readme)
+- [Rubric evaluators](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/rubric-evaluators) · [Quality](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/quality-rubric-evaluators) · [Safety](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/safety-rubric-evaluators) · [Task-level](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/task-level-rubric-evaluator)
+- [Continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation) · [Traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset) · [Monitor agents](https://learn.microsoft.com/azure/foundry/observability/how-to/how-to-monitor-agents-dashboard) · [Tracing concepts](https://learn.microsoft.com/azure/foundry/observability/concepts/trace-agent-concept)
+- [Decision model judge](https://learn.microsoft.com/azure/foundry/observability/how-to/decision-model-judge) · [Evaluate conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-conversations) · [Insights](https://learn.microsoft.com/azure/foundry/observability/how-to/agent-insights) · [Human in the loop](https://learn.microsoft.com/azure/foundry/observability/how-to/human-in-the-loop)
+- [Agent Optimizer](https://learn.microsoft.com/azure/foundry/agents/concepts/agent-optimizer-overview) · [Quickstart: hosted agent](https://learn.microsoft.com/azure/foundry/agents/quickstarts/quickstart-optimize-hosted-agent) · [Prompt Optimizer](https://learn.microsoft.com/azure/foundry/observability/how-to/prompt-optimizer)
+- [Evaluate model router](https://learn.microsoft.com/azure/foundry/openai/how-to/evaluate-model-router) · [Ignite 2026 Foundry update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026)
