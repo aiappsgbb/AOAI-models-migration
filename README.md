@@ -30,7 +30,7 @@
 ## Upgrade in Seven Steps
 
 1. **[Pick your target](docs/migration-paths.md)** — official replacements, decision matrix, or [model router](docs/model-router.md)
-2. **[Assess feasibility](docs/migration-feasibility-assessment.md)** — quality, latency, cost, compatibility, capacity and runway
+2. **[Assess feasibility](docs/migration-feasibility-assessment.md)** — quality, latency, cost, compatibility, capacity and runway; [plan quota](docs/quota-capacity-planning.md) on the target model
 3. **[Check the timeline](docs/retirement-timeline.md)** — know when your current model retires
 4. **[Update your code](docs/api-changes-by-model.md)** — v1 `OpenAI()` client, parameters, [Responses API](docs/responses-api-migration.md)
 5. **[Build a golden dataset](docs/building-golden-datasets.md)** — from gateway logs or traces, or use our [pre-built test data](data/)
@@ -77,16 +77,17 @@ report.print_report()
 | 🚀 **[Getting Started](docs/getting-started.md)** | Prerequisites, setup, authentication, first evaluation, checklist |
 | 📖 **[Migration Paths](docs/migration-paths.md)** | Official replacements, model families, decision matrix and tree |
 | ✅ **[Migration Feasibility Assessment](docs/migration-feasibility-assessment.md)** | Six-dimension scorecard for whether an upgrade is practical |
+| 📈 **[Quota and Capacity Planning](docs/quota-capacity-planning.md)** | Quota on the target model, side-by-side sizing, aggregated forecasts, PTU and Priority, quota requests |
 | 📅 **[Retirement Timeline](docs/retirement-timeline.md)** | All retirement dates, lifecycle policy, auto-upgrade behavior |
 | 🔧 **[API Changes by Model](docs/api-changes-by-model.md)** | v1 client, parameters, reasoning controls, tools on Chat Completions, other SDKs |
 | 🔁 **[Responses API Migration](docs/responses-api-migration.md)** | Chat Completions → Responses: when you must move, parameter mapping, tools, state |
-| 🧭 **[Model Router](docs/model-router.md)** | Routing modes, subsets, Auto (preview), routing controls, evaluating the router |
-| 🧪 **[Evaluation Guide](docs/evaluation-guide.md)** | Pre-built scenarios, LLM-as-judge, judge choice, local and cloud evaluation |
+| 🧭 **[Model Router](docs/model-router.md)** | Routing modes, subsets, Auto (preview), design-time approved pool, gateway aliasing, evaluating the router |
+| 🧪 **[Evaluation Guide](docs/evaluation-guide.md)** | Pre-built scenarios, LLM-as-judge, judge choice, local and cloud evaluation, existing eval stacks, live tracking |
 | 📏 **[Rubric Evaluation](docs/rubric-evaluation.md)** | Quality, safety and task-level rubrics for your own quality bar |
 | 🛠️ **[Agent Optimizer](docs/agent-optimizer.md)** | Re-tune agent instructions, tools and model choice for the new model |
 | 📊 **[Building Golden Datasets](docs/building-golden-datasets.md)** | Test data from gateway logs, traces and synthetic generation |
 | 🚦 **[Migration Execution Guide](docs/migration-execution-guide.md)** | Phased rollout, gates, pilot/shadow, rollback criteria |
-| 🔗 **[Migrating Multi-Step Apps](docs/migrating-multi-step-apps.md)** | Hybrid evaluation for RAG pipelines and agent workflows |
+| 🔗 **[Migrating Multi-Step Apps](docs/migrating-multi-step-apps.md)** | Hybrid evaluation for RAG pipelines and agent workflows; Agent Framework client type and state |
 | ☁️ **[Cloud Eval Tracking](docs/cloud-eval-tracking-across-models.md)** | Reusable eval definitions in Foundry, cross-model comparison, CI/CD |
 | 🔄 **[Lifecycle Best Practices](docs/llm-upgrade-lifecycle-best-practices.md)** | Inventory, notifications, update policies, fine-tuned models, multi-region |
 | 🤖 **[Using AI Agent Skills](docs/using-copilot-skills.md)** | Install and use the built-in skills for guided upgrades |

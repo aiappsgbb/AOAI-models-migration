@@ -239,6 +239,16 @@ A canary or a rollback can move an ongoing conversation to a different model. Wh
 
 With `api="auto"`, `call_model()` sends tool calls for models that need it to `/openai/v1/responses`. If your gateway (for example API Management) exposes only `chat/completions`, those GPT-6.x tool calls fail with **404**, and `call_model()` reports a route-not-found error. Expose the Responses path on the gateway and point the client at the gateway's v1 URL with `AZURE_OPENAI_BASE_URL` (used as-is, for example `https://YOUR-GATEWAY.azure-api.net/models/`); see [`src/clients.py`](../src/clients.py) and [Getting Started](getting-started.md#3-configure-environment-variables).
 
+### Agent Frameworks and SDKs
+
+If an agent framework makes the calls, the migration happens in the framework's client choice, not in your `create()` calls:
+
+- **Microsoft Agent Framework** has a Responses client (recommended; hosted tools) and a Chat Completion client ([Agent Framework: Azure OpenAI](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/azure-openai)). In Python, "Use OpenAIChatClient for the Responses API"; `OpenAIChatCompletionClient` is the Chat Completions one ([Agent Framework OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai)).
+- **Conversation state maps to the options above.** Agent Framework keeps history locally in the session (the stateless pattern) or service-managed, where the session holds a `resp_*` ID used as `previous_response_id` or a `conv_*` conversation ID ([session](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/session)). Restore a session only "with the same agent/provider configuration that created it" ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)).
+- **Tool calling on GPT-6.x** needs the Responses client for the models in [When You Must Migrate](#when-you-must-migrate).
+
+Details and a checklist: [Migrating Multi-Step Apps — Agent Frameworks](migrating-multi-step-apps.md#agent-frameworks-client-type-and-conversation-state).
+
 ---
 
 ## Response Handling Checklist
@@ -273,6 +283,8 @@ From the [OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/la
 Model router accepts Responses (`/openai/v1/responses`) and Chat Completions on resource and project endpoints ([model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router)).
 
 > **📝 Note:** [Learn](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) lists Responses as supported for model router; the [Ignite 2026 devblog](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026) calls it preview — test before relying on it. See [Model Router](model-router.md).
+
+With model router, a multi-turn conversation can move between models unless you use session affinity (preview): "a later turn can then go to a different model, which can't reuse the earlier model's prompt cache and might answer in a different style". The router recognizes a conversation from a session ID, the Responses conversation ID or `previous_response_id` ([session affinity](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-session-affinity)).
 
 ## Next Steps
 

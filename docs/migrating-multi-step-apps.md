@@ -250,15 +250,23 @@ agent = project_client.agents.create_version(
 )
 ```
 
-**Microsoft Agent Framework** (successor to Semantic Kernel + AutoGen):
+**Microsoft Agent Framework** (successor to Semantic Kernel + AutoGen) — Python, Azure OpenAI through the Responses client ([Agent Framework OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai)):
 ```python
 # Agent Framework: model is a constructor parameter
-client = AzureOpenAIResponsesClient(
-    project_endpoint=os.environ["AZURE_AI_PROJECT_ENDPOINT"],
-    deployment_name=os.environ["AZURE_OPENAI_DEPLOYMENT"],  # ← from .env
-    credential=credential,
+from agent_framework import Agent
+from agent_framework.openai import OpenAIChatClient  # Responses API
+from azure.identity import AzureCliCredential
+
+agent = Agent(
+    client=OpenAIChatClient(
+        model=os.environ["AZURE_OPENAI_CHAT_MODEL"],  # ← deployment name from .env
+        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
+        api_version=os.getenv("AZURE_OPENAI_API_VERSION"),
+        credential=AzureCliCredential(),
+    ),
+    name="MyAgent",
+    instructions="...",
 )
-agent = client.as_agent(name="MyAgent", instructions="...")
 ```
 
 **LangChain / LangGraph**:
@@ -286,6 +294,30 @@ The risk is NOT in the code change (it's trivial). The risk is in **behavior cha
 | **Higher multi-turn token use** | GPT-5.6 and GPT-6 default `reasoning.context` to `all_turns` | Compare tokens per conversation; set `current_turn` to keep the earlier behavior ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)) |
 
 > **📝 Note on reasoning models (GPT-5.x, GPT-6.x):** These models reason before answering, which can change agent behavior significantly. They may produce better tool selections but take different paths to get there. Use `reasoning_effort` to tune the tradeoff between quality and latency; with function calls on the Responses API, pass reasoning items back with `previous_response_id` or replay them ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)).
+
+#### Agent Frameworks: Client Type and Conversation State
+
+Apps built on Microsoft Agent Framework, other agent SDKs or custom code hide two decisions that matter more than the model name: **which API the framework calls** and **where conversation state lives**.
+
+**1. Chat Completions client or Responses client.** Agent Framework has two Azure OpenAI client types. "Responses is the recommended primary client: it supports the full set of hosted tools"; Chat Completion is for "broad model compatibility" or an existing Chat Completions integration ([Agent Framework: Azure OpenAI](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/azure-openai)). Code interpreter, file search and hosted MCP tools are Responses-only there.
+
+| Python class | API | Model env var |
+|---|---|---|
+| `OpenAIChatClient` | **Responses** | `AZURE_OPENAI_CHAT_MODEL` |
+| `OpenAIChatCompletionClient` | Chat Completions | `AZURE_OPENAI_CHAT_COMPLETION_MODEL` |
+
+Source: [Agent Framework OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai). Note the naming: in Python, the class called *ChatClient* is the Responses client.
+
+> **⚠️ Important:** An agent with function tools on `OpenAIChatCompletionClient` breaks when you upgrade it to gpt-6-astra, gpt-6.1-sol or gpt-6.2-*: those models fail on any Chat Completions request with tools, and gpt-6-sol, gpt-6-luna and gpt-6.1-terra need `reasoning_effort: none` there ([Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Switch the agent to the Responses client as part of the upgrade, and test the client switch separately from the model switch.
+
+**2. Conversation state and memory.** Agent Framework stores history either locally in the session (`InMemoryHistoryProvider`, full history resent each run) or in the service (`service_session_id`, for example a Responses `resp_*` ID used as `previous_response_id`, or a `conv_*` conversation ID) ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage), [session](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/session)). Moving from Chat Completions to Responses can therefore also move history from your app into the service. Things to check:
+
+- **Restore sessions with the same configuration.** "Treat AgentSession as an opaque state object and restore it with the same agent/provider configuration that created it" ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)). A session saved under the Chat Completions client isn't documented as resumable under the Responses client: plan the cut-over at conversation boundaries.
+- **Upgrade framework packages together.** "Upgrade core, providers, adapters, and hosts together, and don't run mixed old and new workers against the same session or history store after a new runtime has written records" ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)). During a canary, keep old and new workers on separate session stores.
+- **Retention and isolation.** Stored responses are retained for 30 days by default, and `previous_response_id` needs stored responses ([Responses API Migration](responses-api-migration.md#store-and-data-retention)). Service-side IDs are scoped to the backing key or project; in multi-user apps, keep them in trusted server-side storage and verify ownership ([session](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/session)).
+- **Model changes mid-conversation.** Whether a stored conversation created on one model continues correctly on another isn't documented; see [Switching Models Mid-Conversation](responses-api-migration.md#switching-models-mid-conversation-canary-rollback).
+
+> **📝 Note:** Other agent SDKs and custom code face the same two questions. Find where the SDK picks the API (Chat Completions vs Responses) and where it keeps history (client-side list, `previous_response_id`, conversation object), then treat a change to either as part of the upgrade and evaluate it on whole conversations ([multi-turn evaluation](evaluation-guide.md#multi-turn-conversation-level-evaluation)).
 
 #### Evaluation Strategy for Agentic Apps
 
@@ -333,7 +365,8 @@ Evaluation logic: if the actual tool sequence matches `expected_tools` OR any en
 - [ ] Run E2E evaluation: compare final answers before/after
 - [ ] Run task-level evaluation: check tool selections, parameter accuracy, schema compliance
 - [ ] For reasoning models (GPT-5+): verify `developer` role and `max_completion_tokens` handling
-- [ ] For gpt-6-astra, gpt-6.1-sol, gpt-6.2-*: move tool calls to the Responses API
+- [ ] For gpt-6-astra, gpt-6.1-sol, gpt-6.2-*: move tool calls to the Responses API (in Agent Framework, use the Responses client)
+- [ ] Check where conversation state lives (local history vs service-managed `previous_response_id` / conversation) and plan the cut-over at conversation boundaries
 - [ ] For Foundry agents: consider [Agent Optimizer](agent-optimizer.md) to re-tune instructions and tool descriptions for the new model (use read-only tools during optimization runs)
 - [ ] Monitor post-migration: track tool-calling patterns and answer quality over time
 

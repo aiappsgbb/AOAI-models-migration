@@ -34,6 +34,8 @@ Beyond the three core approaches, Microsoft Foundry added several evaluation cap
 | Human annotation (Human in the loop) | Preview | [Insights and human annotation](#insights-and-human-annotation) |
 | Model router vs fixed model | — | [Evaluating model router](#evaluating-model-router-against-a-fixed-model) |
 | Responses-API apps and agents | — | [Evaluating Responses-API apps and agents](#evaluating-responses-api-apps-and-agents) |
+| Existing evaluation stack (MLflow or similar) | Generic pattern; no product integration documented | [Bring your own evaluation stack](#bring-your-own-evaluation-stack) |
+| Continuous and scheduled evaluation from production traces | See section | [Live tracking from production traces](#live-tracking-from-production-traces) |
 
 ### 1. Built-in LLM-as-Judge
 
@@ -548,6 +550,80 @@ Chat Completions remains supported, but the Responses API is the recommended new
 
 ---
 
+## Bring Your Own Evaluation Stack
+
+Enterprise customers often already run evaluations in an existing tracker, for example MLflow, with golden datasets per scenario (chatbot, agents, RAG). You don't need to replace it to use this repo. The parts fit together like this:
+
+| This repo provides | Your existing stack keeps |
+|---|---|
+| Golden datasets as JSONL (`prompt` required; `system_prompt`, `expected_output`, `context`, `tools`, `metadata` optional) in [`data/`](../data/) | Dataset registry and versioning |
+| LLM-as-judge and [rubric](rubric-evaluation.md) scoring, A/B runs between the current and the target model | Experiment tracking, dashboards, approvals |
+| JSON results (`report.save()`, `quick_evaluate(..., output_path=...)`) | Long-term history and trend across releases |
+
+**What's documented:**
+
+- Local `evaluate()` in `azure-ai-evaluation` "outputs results in a dictionary, which contains aggregate metrics and row-level data and metrics" ([Evaluate locally with the Azure AI Evaluation SDK](https://learn.microsoft.com/azure/foundry-classic/how-to/develop/evaluate-sdk)); `output_path` writes them to JSON, and `azure_ai_project` optionally logs the run to Foundry too ([package readme](https://learn.microsoft.com/python/api/overview/azure/ai-evaluation-readme)). This repo's `quick_evaluate()` wraps it and returns `metrics` and `rows`.
+- MLflow's tracking API logs parameters, metrics and artifacts on a run (`mlflow.start_run`, `log_params`, `log_metrics`, `log_artifact`) ([MLflow Tracking APIs](https://mlflow.org/docs/latest/ml/tracking/tracking-api/)). Azure Machine Learning workspaces are MLflow-compatible and can be "your tracking server for any MLflow code" ([MLflow and Azure Machine Learning](https://learn.microsoft.com/azure/machine-learning/concept-mlflow)).
+
+**What isn't documented:** a product integration between `azure-ai-evaluation` (or Foundry evaluations) and MLflow. The code below is a generic export pattern: you call your tracker's own API with the scores.
+
+```python
+import os
+
+import mlflow  # your existing tracker
+
+from src.evaluate.local_eval import get_model_config, quick_evaluate
+
+os.makedirs("data/results", exist_ok=True)
+
+items = [  # load from your golden JSONL; responses collected from the target model
+    {"query": "...", "response": "...", "context": "..."},
+]
+result = quick_evaluate(
+    items,
+    metrics=["groundedness", "relevance", "coherence"],
+    model_config=get_model_config(),          # pinned judge
+    output_path="data/results/rag_gpt-6-sol.json",
+)
+
+with mlflow.start_run(run_name="rag-gpt-6-sol"):
+    mlflow.log_params({"scenario": "rag", "target_model": "gpt-6-sol", "judge": "gpt-6-luna"})
+    mlflow.log_metrics({k: v for k, v in result["metrics"].items() if isinstance(v, (int, float))})
+    mlflow.log_artifact("data/results/rag_gpt-6-sol.json")  # row-level results
+```
+
+> **💡 Tip:** Keep the comparison fair across stacks: the same golden dataset version, the same judge model and deployment, and the same evaluator or rubric definition for the old and the new model. Log those three as run parameters so a trend line never mixes judges.
+
+> **📝 Note:** Moving datasets is a file operation, not an integration: export your existing golden sets as JSONL with the fields above (see [Building Golden Datasets](building-golden-datasets.md#reusing-datasets-across-evaluation-stacks)), or download a Foundry dataset from the Data tab and convert it.
+
+---
+
+## Live Tracking from Production Traces
+
+A pre-release A/B test tells you the new model is good enough today. Live tracking tells you it stays good on real traffic. Microsoft Foundry documents each step of the loop:
+
+```mermaid
+flowchart LR
+    T["Production traces<br/>(OpenTelemetry → Application Insights)"] --> D["Curated dataset<br/>traces-to-dataset,<br/>intelligent sampling"]
+    D --> E["Periodic evaluation<br/>scheduled / continuous rules"]
+    E --> W["Trend over time<br/>Monitor tab, Insights"]
+    W -->|"recurring issue"| G["Add rows to the<br/>golden dataset"]
+    G --> E
+```
+
+| Step | What the docs say |
+|---|---|
+| **Trace** | Foundry uses the OpenTelemetry GenAI semantic conventions and stores traces in Application Insights; Microsoft Agent Framework and LangChain are among the instrumented frameworks ([tracing concepts](https://learn.microsoft.com/azure/foundry/observability/concepts/trace-agent-concept)). The conventions have Development status and can change. |
+| **Curate** | Data generation turns traces into a versioned dataset. `max_samples` (1–1,000) uses intelligent sampling that filters low-intent traffic and picks a diverse subset; private content is redacted by default; "OpenTelemetry-instrumented third-party agents are also supported" ([traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset)). |
+| **Evaluate periodically** | Scheduled rules evaluate recent traces or a fixed query set on a timer; continuous rules score Foundry agent responses as they complete. For external agents, use a scheduled trace evaluation with `otel_agent_id` ([continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation)). |
+| **Watch the trend** | The Agent Monitoring Dashboard shows token usage, latency, run success rate and evaluation results over a time range ([monitor agents](https://learn.microsoft.com/azure/foundry/observability/how-to/how-to-monitor-agents-dashboard)); [Insights](#insights-and-human-annotation) surfaces recurring issues. |
+
+For a model upgrade, keep the same rules and evaluators before and after the cut-over: the trend then shows the change of model as a step, on the same scale. If your system of record is another tracker, export each periodic run the same way as in [Bring your own evaluation stack](#bring-your-own-evaluation-stack).
+
+> **⚠️ Important:** Production traces contain user data. Keep the default redaction unless your privacy, retention and dataset-access rules allow otherwise ([traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset)), and see this repo's [PII redaction](building-golden-datasets.md#pii-redaction-scrubbing-production-data-for-evaluation) for data you export yourself.
+
+---
+
 ## Interactive Notebooks
 
 - **[azure_openai_evaluation_guide.ipynb](../azure_openai_evaluation_guide.ipynb)** — Step-by-step walkthrough of all evaluation approaches with live code cells
@@ -561,4 +637,5 @@ Chat Completions remains supported, but the Responses API is the recommended new
 - **[Rubric Evaluation](rubric-evaluation.md)** — score responses against your own business rules, tone and policies
 - **[Agent Optimizer and Prompt Optimizer](agent-optimizer.md)** — re-tune prompts for the new model, then validate
 - **[Lifecycle Best Practices](llm-upgrade-lifecycle-best-practices.md)** — continuous evaluation as part of the upgrade lifecycle
+- **[Building Golden Datasets](building-golden-datasets.md)** — datasets from production traffic and traces
 - **[API Changes](api-changes-by-model.md)** — understand the code changes needed before evaluating

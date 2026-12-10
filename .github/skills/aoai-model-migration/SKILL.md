@@ -3,15 +3,14 @@ name: aoai-model-migration
 description: >
   Upgrade Azure OpenAI / Foundry apps from any older model (GPT-4o, GPT-4.1,
   GPT-5.x, o-series, *-chat) to GPT-5.5, GPT-5.6, GPT-6.x or model router: v1
-  OpenAI client and Entra scope, capability registry, parameter adaptation
-  (reasoning_effort per model), tools-on-Chat-Completions breaking change,
-  Responses API migration, prompt adjustments.
+  OpenAI client and Entra scope, capability registry, parameter adaptation,
+  tools-on-Chat-Completions breaking change, Responses API migration, Agent
+  Framework client type and conversation state, prompt adjustments.
   USE FOR: migrate model, upgrade model, switch model, GPT-4o replacement,
   o-series replacement, GPT-5.6, GPT-6, gpt-6.2, gpt-6-luna, Responses API,
-  Chat Completions to Responses, tools fail on Chat Completions, AzureOpenAI to
-  OpenAI client, v1 API, Entra token scope, max_completion_tokens, reasoning_effort,
-  developer role, sampling parameters, model router, model="auto", call_model,
-  get_model_info, needs_responses_api.
+  tools fail on Chat Completions, AzureOpenAI to OpenAI client, v1 API, Entra
+  scope, max_completion_tokens, reasoning_effort, developer role, model router,
+  model="auto", call_model, Agent Framework, previous_response_id.
   DO NOT USE FOR: retirement dates or lifecycle planning (use aoai-model-lifecycle),
   evaluation, rubric, judge or Agent Optimizer (use aoai-migration-evaluation),
   phased rollout plans (use aoai-migration-plan).
@@ -214,6 +213,15 @@ print(final.output_text)
 - GPT-6.2 appends top-level `instructions` after `input`: put stable instructions in a `developer` message at the start of `input`.
 - Hosted-agent optimization (Agent Optimizer) requires the Responses protocol.
 
+### Agent Framework and other agent SDKs
+
+When a framework makes the calls, the upgrade includes the framework's **client type** and **state store**, not just the model name. Detail: [`docs/migrating-multi-step-apps.md`](../../../docs/migrating-multi-step-apps.md#agent-frameworks-client-type-and-conversation-state).
+
+- Microsoft Agent Framework has a Responses client (recommended; hosted tools: code interpreter, file search, hosted MCP) and a Chat Completion client ([Azure OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/azure-openai)). Python naming: `OpenAIChatClient` = **Responses**, `OpenAIChatCompletionClient` = Chat Completions; Azure via `azure_endpoint` + `credential` (or `base_url` ending `/openai/v1`) ([OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai)).
+- Function tools on gpt-6-astra, gpt-6.1-sol, gpt-6.2-* (and gpt-6-sol / gpt-6-luna / gpt-6.1-terra unless `none`) need the Responses client. Switch client and model in separate, tested steps.
+- State: local history (`InMemoryHistoryProvider`) or service-managed (`service_session_id`: `resp_*` as `previous_response_id`, `conv_*` conversations). "Restore it with the same agent/provider configuration that created it"; upgrade framework packages together and don't share a session store between old and new workers ([storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)). Cut over at conversation boundaries.
+- Other SDKs or custom code: find where the API (Chat Completions vs Responses) and history (client list, `previous_response_id`, conversation) are chosen, and evaluate whole conversations after the change.
+
 ## 7. Model Router as a Target
 
 Instead of pinning one model: deploy `model-router` version **2025-11-18** (GA, retires 2027-05-20; "Model router itself isn't retiring") or call **Auto** with `model="auto"` (preview, no deployment, always Global Standard). Detail: [`docs/model-router.md`](../../../docs/model-router.md).
@@ -230,13 +238,14 @@ resp = call_model(client, "auto", messages, routing_config={"mode": "cost"})
 - Limits: smallest context window in the pool/subset; routing on text only, no audio; not in Azure Government. Log `response.model` on every call.
 - Responses API with the router: Learn lists Responses as supported for model router; the Ignite 2026 devblog calls it preview — test before relying on it.
 - Pin a model instead when you need reproducible behavior, GPT-6.2, audio, data-zone processing with Auto, or parameters the router may drop.
+- Organizations that reject routing to untested models: approved subset fixed at design time, same config in dev/eval/prod, Azure Policy approved-models policy (checked at deploy/update; it "doesn't filter which models a deployment or Auto routes to at request time"), re-evaluate on any pool change; front it with a gateway alias ([Azure Policy for model router](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)).
 
 ## Steps for an Upgrade
 
 1. Pick the target (section 1) and check its runway in `docs/retirement-timeline.md`.
 2. Switch to the v1 `OpenAI` client with Entra (section 2); remove retired SDKs.
 3. Adapt parameters per model (section 4); start `reasoning_effort` low (`none` for GPT-4.x → Luna, `medium`/`low` for GPT-6.2).
-4. Move tool calls to the Responses API where required (sections 5–6), or let `call_model()` route.
+4. Move tool calls to the Responses API where required (sections 5–6), or let `call_model()` route; in agent frameworks, switch to the Responses client.
 5. Re-baseline token usage (`reasoning.context`, reasoning tokens) and re-test structured outputs.
 6. Evaluate current vs candidate on the same golden dataset and judge (`aoai-migration-evaluation`).
 7. Roll out progressively (`aoai-migration-plan`).
@@ -263,5 +272,6 @@ resp = call_model(client, "auto", messages, routing_config={"mode": "cost"})
 
 - [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) · [v1 API lifecycle](https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle) · [Responses API](https://learn.microsoft.com/azure/foundry/openai/how-to/responses) · [Chat Completions → Responses](https://learn.microsoft.com/azure/developer/ai/how-to/azure-openai-to-responses)
 - [Foundry Models sold directly by Azure](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure) · [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) · [Model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration)
+- [Agent Framework: Azure OpenAI](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/azure-openai) · [Agent Framework: storage](https://learn.microsoft.com/agent-framework/concepts/agents/conversations/storage)
 - [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Navigate from classic](https://learn.microsoft.com/azure/foundry/how-to/navigate-from-classic) · [Supported languages](https://learn.microsoft.com/azure/foundry/openai/supported-languages)
 - [OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model) · [OpenAI: GPT-4.x → GPT-6 Luna](https://help.openai.com/en/articles/20001600-migrating-from-gpt-4x-to-gpt-6-luna)

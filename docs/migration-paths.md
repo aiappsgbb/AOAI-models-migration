@@ -128,6 +128,8 @@ Instead of pinning one model, you can deploy `model-router` (version 2025-11-18,
 
 Consider it when the workload mixes simple and complex requests and you can accept that the selected model varies. Pin a model when you need a fixed behavior, audio input, the largest context window, or gpt-6.2 (not in the pool). Details: **[Model Router](model-router.md)**.
 
+> **💡 Tip:** If your organization doesn't accept routing to untested models in production, use the router with an **approved subset fixed at design time**: the same subset and mode in development, evaluation and production, enforced with Azure Policy, and re-evaluated whenever the subset changes. Put a gateway alias in front so the app doesn't depend on the physical deployment. See [Design-Time Model Selection](model-router.md#design-time-model-selection-approved-pool).
+
 ---
 
 ## What Changes When You Upgrade?
@@ -163,6 +165,7 @@ Only items the official pages document:
 
 - **No auto-upgrade.** "Provisioned deployments are NOT auto-upgraded." Migrate in place or side by side, and "ensure quota is available for the target model before migrating" ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)).
 - **Check that the target has a Provisioned option.** The [GPT-6 announcement](https://azure.microsoft.com/en-us/blog/gpt-6-astra-sol-and-luna-for-production-agents-in-microsoft-foundry) (2026-09-22) lists Provisioned for **Astra and Sol only**, not gpt-6-luna; the [PTU sizing page](https://learn.microsoft.com/azure/foundry/openai/how-to/provisioned-throughput-sizing) (updated 2026-11-24) does list throughput parameters for gpt-6-luna. Sources disagree: confirm Provisioned region availability before you pick the GPT-4.x → gpt-6-luna path for a PTU workload. gpt-5.6-sol has "limited Global Provisioned coverage" ([retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule)).
+- **Plan quota and capacity before the switch.** PTU quota isn't capacity, and released capacity may not come back; keep the old deployment until the new one serves. See [Quota and Capacity Planning](quota-capacity-planning.md).
 - **Re-size for reasoning tokens.** "Reasoning tokens are billed as output tokens" ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)), so size from the candidate's measured `output_tokens`, not the old model's. "For GPT-6 and newer models, use the normalized-token sizing method", which "accounts for cached input, cache writes, and context-specific token weights"; GPT-6 and newer "consume PTU capacity for cached tokens at their model-specific weights" ([PTU sizing](https://learn.microsoft.com/azure/foundry/openai/how-to/provisioned-throughput-sizing)).
 - **Multi-turn workloads:** on GPT-5.6 and GPT-6, `reasoning.context` defaults to `all_turns`, which "increases the tokens billed for a request"; set `current_turn` to keep the earlier behavior ([reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning)). Measure both settings before sizing.
 
@@ -178,5 +181,6 @@ gpt-5.6 "isn't offered for Batch" (footnote ⁴). Batch availability for GPT-6.x
 - **[API Changes](api-changes-by-model.md)**: client and parameter changes per family
 - **[Responses API Migration](responses-api-migration.md)**: Chat Completions → Responses
 - **[Model Router](model-router.md)**: routing instead of pinning
+- **[Quota and Capacity Planning](quota-capacity-planning.md)**: quota on the target model, side-by-side sizing
 - **[Evaluation Guide](evaluation-guide.md)**: validate quality before deploying
 - **[Getting Started](getting-started.md)**: set up the repo

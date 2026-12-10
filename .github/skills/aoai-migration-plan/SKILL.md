@@ -3,15 +3,14 @@ name: aoai-migration-plan
 description: >
   Generate a phased execution plan for any Azure OpenAI / Microsoft Foundry model
   upgrade (GPT-4o, GPT-4.1, GPT-5.x, o-series to GPT-5.6 / GPT-6.x, or a pinned
-  model to model router). Covers assessment, testing, pilot, gradual rollout,
-  validation and cleanup with checklists, gate criteria, risk registers and
-  rollback strategies, including the Responses API migration step, rubric
-  evaluation, Agent Optimizer re-tuning and budget guardrails.
-  USE FOR: migration plan, upgrade plan, project plan, rollout plan, migration timeline,
-  migration checklist, phased migration, canary deployment, rollback strategy,
-  migration risk, cutover plan, go/no-go gate, o-series retirement plan,
-  GPT-6 upgrade plan, model router rollout, Responses API migration plan,
-  Agent Optimizer step, rubric gate.
+  model to model router): assessment, testing, pilot, rollout, validation and
+  cleanup with checklists, gates, risk registers and rollback, plus the
+  Responses API step, quota and capacity, design-time router pools, rubric
+  evaluation, Agent Optimizer and budget guardrails.
+  USE FOR: migration plan, upgrade plan, rollout plan, migration timeline,
+  migration checklist, phased migration, canary, rollback strategy, migration
+  risk, cutover plan, go/no-go gate, GPT-6 upgrade plan, model router rollout,
+  Responses API migration plan, quota plan, approved model pool.
   DO NOT USE FOR: retirement dates or choosing a target model (use aoai-model-lifecycle
   and aoai-model-migration), code-level API changes (use aoai-model-migration),
   evaluation setup, judge or rubric design (use aoai-migration-evaluation).
@@ -53,7 +52,9 @@ Reference dates (December 2026): gpt-4o 2024-05-13 → 2027-01-14 (accelerated/s
 |---|---|
 | Target is gpt-6-astra, gpt-6.1-sol or gpt-6.2-*, and the app uses function tools | **Responses API migration** workstream (tools fail on Chat Completions) |
 | Target is gpt-6-sol / gpt-6-luna / gpt-6.1-terra with tools on Chat Completions | Either pin `reasoning_effort: "none"` or plan the Responses migration |
-| Target is model router or Auto | Router configuration (mode, subset), router-vs-fixed evaluation, `response.model` logging, recurring re-evaluation |
+| Target is model router or Auto | **Design-time approved pool:** a fixed subset (≥ 2 models) and mode, the same config in dev, eval and prod from one template, Azure Policy approved-models policy (checked at deploy/update, not per request), Auto limited or off; router-vs-fixed evaluation, `response.model` logging, re-evaluation whenever the subset, mode or version changes |
+| Several use cases or teams share the target model | **Quota workstream:** one aggregated TPM/PTU forecast per subscription and target model, requested before the switch; shared deployment behind a gateway with per-consumer token limits and token metrics for chargeback |
+| App built on an agent framework (Agent Framework, other SDKs) | Client-type switch (Chat Completions → Responses client) tested separately from the model switch; conversation-state plan (local history vs `previous_response_id` / conversations); cut over at conversation boundaries |
 | Agent or prompt-heavy app | Rubric evaluators + Agent Optimizer / Prompt Optimizer re-tuning in Testing |
 | Provisioned (PTU), Batch, Regional Standard source | Manual migration (no auto-upgrade); check footnote ⁴ replacements (gpt-5.6 not offered for Batch/Regional Standard) |
 | App calls the model through an AI gateway (APIM, AI Gateway) | Gateway workstream: expose `/openai/v1/responses` (with `call_model()` auto-routing, GPT-6.x tool calls go there and fail with 404 if only chat/completions is exposed); set `AZURE_OPENAI_BASE_URL` to the gateway's v1 URL; validate encrypted reasoning replay across backends |
@@ -94,7 +95,8 @@ Microsoft's [model migration](https://learn.microsoft.com/azure/foundry/foundry-
 - [ ] Inventory deployments using the source (model, version, SKU, `versionUpgradeOption`, region), including judge deployments
 - [ ] Map every app, environment, workflow and region using them
 - [ ] Choose the target with `aoai-model-migration` (or model router, with mode and subset)
-- [ ] Confirm quota and regional / deployment-type availability (APAC DZ, Provisioned, Batch)
+- [ ] Confirm regional / deployment-type availability of the **target** (APAC DZ, Provisioned, Batch)
+- [ ] **Quota:** Standard quota is per subscription, region (or pool), model and deployment type, so the target needs its own (PTU quota is model-independent; capacity isn't guaranteed). Forecast TPM (or PTU) for every use case on the target, using tokens per request measured on the new model, and submit one aggregated request now (Foundry portal Manage → Quota, or the legacy form). Size for side-by-side running (A/B, canary, each rollout step). Priority processing uses Standard quota; PTU quota isn't capacity
 - [ ] Identify code changes: v1 `OpenAI` client + Entra scope, parameters, `reasoning_effort`, tools → Responses API, retired SDKs (`azure-ai-inference`, Assistants API, stored completions)
 - [ ] Estimate token impact (reasoning tokens, `reasoning.context: all_turns` on GPT-5.6/6) and plan budget guardrails
 - [ ] Name owners, approvers and change windows; pick the planning mode
@@ -142,6 +144,7 @@ Microsoft's [model migration](https://learn.microsoft.com/azure/foundry/foundry-
 - [ ] 25% → 50% → 75% → 100%, holding **24–48 hours** at each step
 - [ ] Keep the source deployment active until validation completes (and before its retirement date)
 - [ ] Router: confirm the mode/subset in production matches what was evaluated
+- [ ] Quota: re-balance TPM between old and new deployments at each step (changes take up to 15 minutes); watch 429s and `x-ratelimit-remaining-*`; PTU: don't release the source capacity before the target serves
 - [ ] Reconfirm incident contacts at each step; pause on any rollback trigger
 
 **Gate — Controlled Cutover:** each increment stable before the next.
@@ -160,7 +163,7 @@ Microsoft's [model migration](https://learn.microsoft.com/azure/foundry/foundry-
 
 ### Phase 6: Cleanup (Retire)
 
-- [ ] Decommission the source after the rollback window
+- [ ] Decommission the source after the rollback window; free and re-allocate its quota
 - [ ] Update IaC, env vars (`*_DEPLOYMENT`), inventory, runbooks, dashboards
 - [ ] Keep the eval definition and add the new model's run as the next baseline; schedule continuous evaluation (router: recurring)
 - [ ] Archive evidence; close the change record; retrospective
@@ -228,6 +231,8 @@ No prices in the plan; link the [pricing page](https://azure.microsoft.com/prici
 
 - Pick a target without checking its retirement status and runway (gpt-6.1-terra retires 2027-10-26, before gpt-6.1-sol).
 - Plan a GPT-6.x tool-calling upgrade without the Responses API step.
+- Plan a cutover without quota on the target model, or call Priority processing separate capacity (it uses Standard quota).
+- Put a full-pool model router in production where the organization requires approved models only.
 - Treat testing, the held-out re-validation or rollback readiness as optional.
 - Decommission the source before validation and rollback window close.
 - Publish prices, invented dates or unverified GA claims.
@@ -242,10 +247,11 @@ No prices in the plan; link the [pricing page](https://azure.microsoft.com/prici
 ## Repository Resources
 
 - [`docs/migration-execution-guide.md`](../../../docs/migration-execution-guide.md) · [`docs/migration-feasibility-assessment.md`](../../../docs/migration-feasibility-assessment.md) · [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) · [`docs/migration-paths.md`](../../../docs/migration-paths.md)
-- [`docs/responses-api-migration.md`](../../../docs/responses-api-migration.md) · [`docs/model-router.md`](../../../docs/model-router.md) · [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) · [`docs/rubric-evaluation.md`](../../../docs/rubric-evaluation.md) · [`docs/agent-optimizer.md`](../../../docs/agent-optimizer.md) · [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md)
+- [`docs/quota-capacity-planning.md`](../../../docs/quota-capacity-planning.md) · [`docs/responses-api-migration.md`](../../../docs/responses-api-migration.md) · [`docs/model-router.md`](../../../docs/model-router.md) · [`docs/evaluation-guide.md`](../../../docs/evaluation-guide.md) · [`docs/rubric-evaluation.md`](../../../docs/rubric-evaluation.md) · [`docs/agent-optimizer.md`](../../../docs/agent-optimizer.md) · [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md)
 
 ## References
 
 - [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) · [Deprecations and retirements policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) · [Model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration)
-- [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) · [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls)
+- [Reasoning models](https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning) · [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Model router and Azure Policy](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy) · [Cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls)
+- [Manage quota](https://learn.microsoft.com/azure/foundry/openai/how-to/quota) · [Quotas and limits](https://learn.microsoft.com/azure/foundry/openai/quotas-limits) · [Provisioned throughput](https://learn.microsoft.com/azure/foundry/openai/concepts/provisioned-throughput) · [Priority processing](https://learn.microsoft.com/azure/foundry/openai/concepts/priority-processing)
 - [Azure Service Health alerts](https://learn.microsoft.com/azure/service-health/alerts-activity-log-service-notifications-portal)

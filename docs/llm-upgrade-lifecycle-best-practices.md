@@ -143,9 +143,10 @@ resources
 
 The replacement model is available on Global Standard about 90 days before the retiring model's retirement date, and in provisioned regions about 30 days before ([retirement policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements)). Don't wait for that window: any newer GA model you can deploy today can be evaluated now. Use the overlap to:
 
-1. **Deploy the new model** in a non-production slot or a parallel deployment.
-2. **Run your evaluation suite** against both (see Section 5).
-3. **Compare** latency, token costs, output quality, and behavioral differences.
+1. **Secure quota on the new model first.** Quota is assigned "on a per-region, per-model, per-deployment-type basis" ([quota](https://learn.microsoft.com/azure/foundry/openai/how-to/quota)), so on Standard deployments the old model's TPM doesn't cover the new one, and both deployments consume quota while you compare them. PTU quota is model-independent, but capacity isn't guaranteed. See [Quota and Capacity Planning](quota-capacity-planning.md).
+2. **Deploy the new model** in a non-production slot or a parallel deployment.
+3. **Run your evaluation suite** against both (see Section 5).
+4. **Compare** latency, token costs, output quality, and behavioral differences.
 
 ### 4.4 🔴 HIGH: Run Evaluations
 
@@ -182,12 +183,12 @@ For **Standard** deployments, create a new deployment with the target model and 
 
 For **Provisioned** deployments, you can use:
 - **In-place migration:** Same deployment name, Azure handles traffic cut-over (~20–30 min).
-- **Multi-deployment migration:** Create a second provisioned deployment with the new model, shift traffic, then delete the old one. Requires sufficient quota for both simultaneously.
+- **Multi-deployment migration:** Create a second provisioned deployment with the new model, shift traffic, then delete the old one. Requires sufficient quota for both simultaneously, and regional capacity: "Having PTU quota doesn't guarantee that capacity is available" ([provisioned throughput](https://learn.microsoft.com/azure/foundry/openai/concepts/provisioned-throughput)). Don't delete the old deployment until the new one serves.
 
 ### 4.7 🟢 LOW: Clean Up
 
 After migration:
-- Delete old deployments to free quota.
+- Delete old deployments to free quota (and rebalance it to the deployments that need it; see [Quota and Capacity Planning](quota-capacity-planning.md)).
 - Remove stale serverless API connections from projects.
 - Update documentation and runbooks.
 
@@ -639,7 +640,12 @@ graph LR
 
 After migrating, keep evaluating production traffic. Foundry's observability guidance describes **continuous evaluation** as "Quality and safety evaluation of production traffic at a sampled rate" ([Observability in Foundry](https://learn.microsoft.com/azure/foundry/concepts/observability)).
 
-> **📝 Note:** The evaluation-rule API below wasn't re-verified for this December 2026 update. Check the current `azure-ai-projects` reference and the [cloud evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation) page ("Set up continuous and scheduled evaluation") before you use it.
+Foundry has two kinds of evaluation rules ([Set up continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation), 2026-11-11):
+
+- **Continuous** evaluation scores agent responses as they complete (below).
+- **Scheduled** evaluation runs on a timer, either over the agent's recent traces or by sending a fixed query set to the agent. "Continuous evaluation runs when Foundry agent responses complete, so it doesn't apply to external agents"; for an external (OpenTelemetry-instrumented) agent, use a scheduled trace evaluation with the agent's `otel_agent_id`.
+
+Prerequisites: Application Insights connected to the project, the project's managed identity assigned **Foundry User**, and `azure-ai-projects>=2.11.0`. Results appear on the Evaluations page and on the agent's Monitor tab. The snippet below matches the page:
 
 ```python
 from azure.ai.projects.models import (
@@ -665,7 +671,7 @@ continuous_eval_rule = project_client.evaluation_rules.create_or_update(
 )
 ```
 
-This monitors production traffic against your testing criteria and flags quality drops automatically.
+This monitors production traffic against your testing criteria and flags quality drops automatically. For the full live-tracking loop (traces → curated dataset → periodic evaluation → trend), and for teams that keep their own tracker such as MLflow, see [Live Tracking from Production Traces](evaluation-guide.md#live-tracking-from-production-traces) and [Bring Your Own Evaluation Stack](evaluation-guide.md#bring-your-own-evaluation-stack).
 
 Two newer capabilities close the loop after a rollout:
 
@@ -854,6 +860,10 @@ config/model-deployments/ or prompts/. It should:
 
 Design your application so that swapping a model is a **configuration change**, not a code change.
 
+**Put a stable name between the app and the deployment.** A gateway alias lets the platform team remap the backend (a new version, a pinned model or a model router deployment) without an app release: AI Gateway model aliases give applications "a stable callable name" while the platform team manages the mapping, and "Changing the backend still requires checking that the replacement supports the application's API and behavior" ([AI Gateway concepts](https://learn.microsoft.com/azure/ai-gateway/concepts)). See [Gateway Aliasing](model-router.md#decouple-the-app-from-the-deployment-gateway-aliasing).
+
+**Know your framework's client type.** Agent frameworks pick the API for you: in Microsoft Agent Framework (Python), `OpenAIChatClient` uses the Responses API and `OpenAIChatCompletionClient` uses Chat Completions ([Agent Framework OpenAI provider](https://learn.microsoft.com/agent-framework/integrations/by-component/model-providers/openai)). See [Migrating Multi-Step Apps](migrating-multi-step-apps.md#agent-frameworks-client-type-and-conversation-state).
+
 ### 6.2 🟡 MEDIUM: Choose the Right Update Policy
 
 | Policy | Pros | Cons | Recommended For |
@@ -869,9 +879,9 @@ Design your application so that swapping a model is a **configuration change**, 
 Don't wait for a deprecation notice to evaluate models. Build evaluation into your CI/CD:
 
 1. **Golden dataset:** Maintain a curated set of representative prompt/response pairs reflecting your real-world use cases ([Building Golden Datasets](building-golden-datasets.md)). Add rows from production issues found by Insights or human annotation.
-2. **Automated eval runs:** On a schedule (e.g., monthly) or triggered by new model availability, run your golden dataset against current and candidate models, with a pinned judge.
+2. **Automated eval runs:** On a schedule (e.g., monthly) or triggered by new model availability, run your golden dataset against current and candidate models, with a pinned judge. If your team already tracks evaluations in another tool (MLflow or similar), keep it as the system of record and export the scores there ([Bring Your Own Evaluation Stack](evaluation-guide.md#bring-your-own-evaluation-stack)).
 3. **Quality gates:** Define pass/fail thresholds (LLM-as-judge scores, [rubric](rubric-evaluation.md) pass rate, latency P95, cost per request). Block migration if thresholds aren't met.
-4. **Track drift:** Compare current production model outputs against your golden dataset over time to detect degradation even within the same model version.
+4. **Track drift:** Compare current production model outputs against your golden dataset over time to detect degradation even within the same model version. Refresh the dataset from production traces with Foundry's [traces-to-dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset) and watch the trend on the agent's Monitor tab.
 5. **Adapt, then re-validate:** when a candidate regresses, re-tune prompts with [Agent Optimizer or Prompt Optimizer](agent-optimizer.md) and run the same gate again on a held-out slice.
 
 ```mermaid
@@ -926,6 +936,7 @@ Key guidance:
 | Model subset | New models aren't added to a subset automatically; choose at least two models. ([Configure](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure)) | A subset gives control, but you're back to tracking model retirements. |
 | **Auto** (preview) | `model="auto"` on the resource or project endpoint, no deployment; Balanced mode over the region's pool unless an admin configures it. | Lowest-effort option; preview, so no SLA. |
 | Parameters | The router drops optional parameters the selected model doesn't support unless `routing_config.require_parameters` is set. | Behavior can change per request — evaluate it. |
+| Governance | Azure Policy's approved-models policy is checked when a router deployment is created or updated, but "doesn't filter which models a deployment or Auto routes to at request time. To keep routing inside approved models, use a model subset." ([Azure Policy for model router](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)) | Choose the pool at design time, ship the same config you evaluated, and re-evaluate when it changes ([Design-Time Model Selection](model-router.md#design-time-model-selection-approved-pool)). |
 
 > **⚠️ Important:** Evaluate the router against your current fixed model before switching, on the same dataset and evaluators. The router can only be the evaluation target, never the judge ([Evaluate model router](https://learn.microsoft.com/azure/foundry/openai/how-to/evaluate-model-router)). See [Evaluating model router](evaluation-guide.md#evaluating-model-router-against-a-fixed-model) and this repo's [Model Router guide](model-router.md).
 
@@ -956,6 +967,16 @@ Fine-tuned **deployment** retirement dates (verify on the [retirement schedule](
 - Model upgrades roll out **region by region** — there is no fixed region schedule.
 - A model upgrade can happen in a region **even if the new version isn't yet separately available there**.
 - If you use multi-region for resilience, stagger your manual migrations so you can fall back to a region still on the old model during validation.
+
+### 6.8.1 🟡 MEDIUM: Plan Quota and Capacity Ahead of Each Upgrade
+
+Every upgrade needs quota on a model you haven't used before, for the length of the side-by-side period. Treat it as part of the plan:
+
+- **Forecast across use cases.** Enterprise customers commonly request quota one use case at a time. A single forecast per subscription and target model for the next months, with tokens per request measured on the new model, is easier to justify. Requests are prioritized for "customers who actively use their existing quota" ([quota](https://learn.microsoft.com/azure/foundry/openai/how-to/quota)).
+- **Know which capacity is separate.** Priority processing "uses the same quota as standard processing" ([priority processing](https://learn.microsoft.com/azure/foundry/openai/concepts/priority-processing)); Provisioned has its own PTU quota pools, and PTU quota isn't capacity ([provisioned throughput](https://learn.microsoft.com/azure/foundry/openai/concepts/provisioned-throughput)).
+- **Prefer a shared deployment behind a gateway** to multiplying subscriptions, with per-consumer token limits and token metrics for chargeback ([AI gateway in API Management](https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities)).
+
+Details, a forecast template and the request process: [Quota and Capacity Planning](quota-capacity-planning.md).
 
 ### 6.9 🟡 MEDIUM: Put Budget Guardrails Around Upgrades (FinOps)
 
@@ -1001,6 +1022,7 @@ Use this checklist when a model retirement is announced:
 - [ ] **Verify notification** — confirm retirement date and replacement model from the [retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule).
 - [ ] **Inventory impact** — identify all deployments using the retiring model across all subscriptions/regions, with their `versionUpgradeOption` (provisioned deployments are never auto-upgraded).
 - [ ] **Choose the target** — a newer fixed model or [model router](model-router.md); check the target's own retirement date.
+- [ ] **Secure quota** — forecast TPM (or PTU) for the target model across use cases and request it before the switch ([Quota and Capacity Planning](quota-capacity-planning.md)).
 - [ ] **Deploy replacement** — create a new deployment with the successor model in your test environment.
 - [ ] **Set budget guardrails** — cost controls (alert, then block) on the new deployment or project.
 - [ ] **Run evaluations** — golden dataset + [rubric](rubric-evaluation.md) against the new model with a pinned judge; compare results.
@@ -1026,6 +1048,13 @@ Use this checklist when a model retirement is announced:
 | Reasoning models (parameters) | https://learn.microsoft.com/azure/foundry/openai/how-to/reasoning |
 | Azure OpenAI to Responses | https://learn.microsoft.com/azure/developer/ai/how-to/azure-openai-to-responses |
 | Model router | https://learn.microsoft.com/azure/foundry/openai/concepts/model-router |
+| Govern model router with Azure Policy | https://learn.microsoft.com/azure/foundry/how-to/model-router-policy |
+| Manage Azure OpenAI quota | https://learn.microsoft.com/azure/foundry/openai/how-to/quota |
+| Quotas and limits | https://learn.microsoft.com/azure/foundry/openai/quotas-limits |
+| Provisioned throughput | https://learn.microsoft.com/azure/foundry/openai/concepts/provisioned-throughput |
+| AI gateway in API Management | https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities |
+| Continuous and scheduled evaluation | https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation |
+| Traces to evaluation datasets | https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset |
 | Cloud evaluation SDK guide | https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation |
 | Built-in evaluators | https://learn.microsoft.com/azure/foundry/concepts/built-in-evaluators |
 | Rubric evaluators | https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/rubric-evaluators |

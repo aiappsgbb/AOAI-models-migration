@@ -244,9 +244,49 @@ How to run the comparison with this repo:
 
 > **💡 Tip:** A middle path is a **subset** with two or three models you've already evaluated. You keep the router's failover and per-request choice, but the set of possible behaviors stays known.
 
+---
+
+## Design-Time Model Selection (Approved Pool)
+
+Enterprise customers commonly reject dynamic real-time routing to untested models in production. The concern is valid for a deployment on the **full pool**: new models join version 2025-11-18 without a version change, and Azure Policy doesn't stop that at request time. "Policy doesn't filter which models a deployment or Auto routes to at request time. To keep routing inside approved models, use a model subset" ([Govern model router with Azure Policy](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)).
+
+The pattern that answers it: **decide the pool at design time, and test exactly what you ship.**
+
+1. **Choose a restricted, approved subset.** Pick the models your organization has approved and evaluated (at least two, so the router can fail over) and set them in `properties.routing.models` with a fixed routing mode ([configure model router](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure)).
+2. **Enforce approval with Azure Policy.** The built-in policy "Foundry model deployments should only use approved models" also governs router deployments: it's checked on create and update in the portal, REST, CLI and ARM, unapproved models can't be selected, Deny blocks new noncompliant deployments and Audit only logs ([Azure Policy for model router](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)).
+3. **Develop, evaluate and go to production on the same configuration.** Deploy the same router version, routing mode and subset in every environment from one template (REST or Bicep; see [configure model router](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure)). Evaluate that router deployment as the target, with a fixed non-router judge ([Evaluating the Router](#evaluating-the-router-against-a-fixed-model)).
+4. **Treat a pool change as a release.** New models aren't added to a subset automatically, and "When a model in your subset retires, it leaves the pool" ([configure model router](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-configure)). Adding, removing or replacing a model, changing the mode, or moving to a new router version means re-running the evaluation before promotion. A subset or mode change takes up to five minutes to apply.
+5. **Constrain Auto too, or turn it off.** Auto uses the region's full pool unless an admin configures it; admins can limit Auto to approved models or turn it off per resource ([Azure Policy for model router](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)).
+6. **Log the selected model.** Inside the approved subset the router still chooses per request. Log `response.model`; consider session affinity (preview) so a conversation stays on one model, since otherwise "a later turn can then go to a different model, which can't reuse the earlier model's prompt cache and might answer in a different style" ([session affinity](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-session-affinity)).
+
+```mermaid
+flowchart LR
+    A["Approve models<br/>(Azure Policy)"] --> S["Define subset + mode<br/>in one template"]
+    S --> E["Evaluate router deployment<br/>vs fixed baseline"]
+    E -->|pass| P["Promote the same<br/>config to production"]
+    P --> M["Monitor response.model<br/>+ continuous evaluation"]
+    M --> C{"Pool change?<br/>new model, retirement,<br/>mode or version"}
+    C -->|yes| S
+```
+
+> **📝 Note:** Per-request `routing_config.models` (preview) can narrow the models for one call ([routing controls](https://learn.microsoft.com/azure/foundry/openai/how-to/model-router-routing-controls)), but it lives in application code. For governance, keep the approved pool on the deployment and in policy.
+
+> **📝 Note:** Whether the routing model's own ranking changes within a version, with the subset unchanged, isn't documented. A recurring evaluation on the same dataset covers that risk.
+
+## Decouple the App from the Deployment (Gateway Aliasing)
+
+The second half of the pattern is a stable name between the app and the physical deployment, so a router deployment, a pinned model or a new version can be swapped by the platform team without an app release.
+
+- **AI Gateway model aliases.** [AI Gateway](https://learn.microsoft.com/azure/ai-gateway/overview) registers existing Foundry deployments under a model provider and exposes a **model alias**, "a stable callable name that applications use while the platform team manages the backend model mapping". "Changing the backend still requires checking that the replacement supports the application's API and behavior" ([AI Gateway concepts](https://learn.microsoft.com/azure/ai-gateway/concepts)). An alias "can expose only API formats shared by its backend models, and the gateway doesn't translate between formats" ([gateway guide](https://learn.microsoft.com/azure/architecture/ai-ml/guide/generative-ai-gateway-multiple-models)).
+- **API Management backend pools.** The AI gateway in API Management load-balances over backend pools (round-robin, weighted, priority-based, session-aware). Weighted pools are "Useful for scenarios such as blue-green deployments", and session awareness keeps one user's session on one backend ([APIM backends](https://learn.microsoft.com/azure/api-management/backends), [AI gateway in API Management](https://learn.microsoft.com/azure/api-management/genai-gateway-capabilities)).
+- **Don't mix versions in failover or round-robin.** "For example, don't fail over from version X to version X+1 or load balance between them. This version change can cause unexpected behavior in the clients" ([gateway guide](https://learn.microsoft.com/azure/architecture/ai-ml/guide/generative-ai-gateway-multiple-models)). Use weights for a deliberate canary (with session affinity), and keep failover pools on one model version.
+
+> **💡 Tip:** If the alias points at a GPT-6.x model and your app calls tools, the gateway must expose the Responses path (`/openai/v1/responses`); see [Responses API Migration](responses-api-migration.md#behind-an-ai-gateway-apim). For quota and chargeback behind a shared gateway, see [Quota and Capacity Planning](quota-capacity-planning.md).
+
 ## Next Steps
 
 - **[Upgrade Paths](migration-paths.md)**: router as one of the upgrade options
 - **[Responses API Migration](responses-api-migration.md)**
 - **[Evaluation Guide](evaluation-guide.md)**: compare router vs fixed model
 - **[Retirement Timeline](retirement-timeline.md)**: router version dates
+- **[Quota and Capacity Planning](quota-capacity-planning.md)**: quota for router and pinned deployments, shared gateways

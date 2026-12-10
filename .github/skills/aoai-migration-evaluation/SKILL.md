@@ -2,16 +2,15 @@
 name: aoai-migration-evaluation
 description: >
   Evaluate any Azure OpenAI / Foundry model upgrade (to GPT-5.6 / GPT-6.x, or a
-  fixed model to model router) before rollout: A/B comparison with LLM-as-judge,
-  local azure-ai-evaluation, cloud evals with azure-ai-projects 2.x, rubric
-  evaluators, Microsoft-Decision-1 judge, multi-turn evaluation, Insights, and the
-  Agent Optimizer re-tuning loop.
+  fixed model to model router) before rollout: A/B with LLM-as-judge, local
+  azure-ai-evaluation, cloud evals (azure-ai-projects 2.x), rubric evaluators,
+  Decision-1 judge, multi-turn, Insights, Agent Optimizer loop, existing eval
+  stacks (MLflow) and live tracking from production traces.
   USE FOR: evaluate model, compare models, A/B test, LLM judge, judge model,
-  gpt-6-luna judge, Decision judge, Microsoft-Decision-1, rubric, rubric evaluator,
-  Agent Optimizer, Prompt Optimizer, golden dataset, azure-ai-evaluation,
-  azure-ai-projects, Foundry eval, cloud evaluation, evals API, multi-turn
-  evaluation, Insights, evaluate model router, regression test, validate upgrade,
-  continuous evaluation.
+  Decision judge, rubric evaluator, Agent Optimizer, Prompt Optimizer, golden
+  dataset, azure-ai-evaluation, azure-ai-projects, cloud evaluation, evals API,
+  multi-turn evaluation, Insights, evaluate model router, regression test,
+  continuous evaluation, scheduled evaluation, traces to dataset, MLflow.
   DO NOT USE FOR: code-level API changes or Responses migration (use
   aoai-model-migration), retirement dates or lifecycle planning (use
   aoai-model-lifecycle), phased rollout plans (use aoai-migration-plan).
@@ -273,11 +272,23 @@ Evaluators don't change; collection does. Read `output_text`, check `status` on 
 
 Dataset size: smoke 10–20 rows; pre-production 100–500; full regression 500+ from real traffic (PII-scrubbed with `src.pii.redact_jsonl_file`).
 
-## Continuous Evaluation
+## Bring Your Own Evaluation Stack (MLflow or similar)
+
+Enterprise customers often already track evaluations (for example in MLflow) with golden datasets per scenario. Fit alongside it, don't replace it:
+
+- **Datasets:** exchange JSONL files (`prompt` required; `system_prompt`, `expected_output`, `context`, `tools`, `metadata`); keep the source dataset version in `metadata`. Foundry trace datasets can be downloaded from the Data tab.
+- **Scores:** run this repo's LLM-as-judge / rubric or `azure-ai-evaluation` locally. `evaluate()` returns aggregate `metrics` plus row-level results and `output_path` writes JSON ([evaluate SDK](https://learn.microsoft.com/azure/foundry-classic/how-to/develop/evaluate-sdk)); `quick_evaluate()` returns `metrics` and `rows`. Log them with the tracker's own API (MLflow: `start_run`, `log_params`, `log_metrics`, `log_artifact` per [MLflow Tracking APIs](https://mlflow.org/docs/latest/ml/tracking/tracking-api/); Azure ML workspaces are MLflow-compatible tracking servers).
+- **State clearly:** no official integration between azure-ai-evaluation / Foundry evaluations and MLflow is documented; present it as an export pattern.
+- Log dataset version, judge model/deployment and evaluator or rubric version as run parameters so trends never mix judges.
+- Detail: [`docs/evaluation-guide.md#bring-your-own-evaluation-stack`](../../../docs/evaluation-guide.md#bring-your-own-evaluation-stack).
+
+## Continuous Evaluation and Live Tracking
 
 - Keep one eval definition per use case and add a run per model generation; schedule runs (CI or Foundry) on the production model and, if used, on the router.
-- Sample production traffic from logs/traces monthly; version datasets.
-- Alert on pass-rate drops; don't wait for a retirement notice.
+- **Loop:** production traces (OpenTelemetry GenAI conventions → Application Insights) → curated dataset ([traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset): `max_samples` 1–1,000 intelligent sampling, redaction on by default, OTel third-party agents supported) → periodic evaluation → trend (agent Monitor tab, Insights) → new golden rows.
+- **Evaluation rules** ([continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation), `azure-ai-projects>=2.11.0`, App Insights connected, project identity = Foundry User): scheduled (timer; recent traces or fixed queries) and continuous (`ContinuousEvaluationRuleAction(eval_id=…, max_hourly_runs=100)` on `RESPONSE_COMPLETED`). Continuous doesn't apply to external agents: use a scheduled trace evaluation with `otel_agent_id`.
+- Keep the same rules and evaluators across the cut-over so the model change shows as a step on one trend line; export runs to the team's tracker if that's the system of record.
+- Version datasets; alert on pass-rate drops; don't wait for a retirement notice.
 
 ## Environment Variables
 
@@ -301,6 +312,7 @@ Dataset size: smoke 10–20 rows; pre-production 100–500; full regression 500+
 - Validate an optimizer candidate on the data it was optimized on.
 - Run Agent Optimizer against tools that write to production.
 - Rely on stored completions for datasets or scheduled evals.
+- Claim a native MLflow integration for azure-ai-evaluation or Foundry evaluations (not documented).
 - Count `status: incomplete` responses as quality regressions without flagging them.
 
 ## Repository Resources
@@ -312,6 +324,7 @@ Dataset size: smoke 10–20 rows; pre-production 100–500; full regression 500+
 
 - [Cloud evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation) · [Built-in evaluators](https://learn.microsoft.com/azure/foundry/concepts/built-in-evaluators) · [azure-ai-evaluation](https://learn.microsoft.com/python/api/overview/azure/ai-evaluation-readme)
 - [Rubric evaluators](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/rubric-evaluators) · [Quality](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/quality-rubric-evaluators) · [Safety](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/safety-rubric-evaluators) · [Task-level](https://learn.microsoft.com/azure/foundry/concepts/evaluation-evaluators/task-level-rubric-evaluator)
+- [Continuous and scheduled evaluation](https://learn.microsoft.com/azure/foundry/observability/how-to/continuous-scheduled-evaluation) · [Traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset) · [Monitor agents](https://learn.microsoft.com/azure/foundry/observability/how-to/how-to-monitor-agents-dashboard) · [Tracing concepts](https://learn.microsoft.com/azure/foundry/observability/concepts/trace-agent-concept)
 - [Decision model judge](https://learn.microsoft.com/azure/foundry/observability/how-to/decision-model-judge) · [Evaluate conversations](https://learn.microsoft.com/azure/foundry/observability/how-to/cloud-evaluation-conversations) · [Insights](https://learn.microsoft.com/azure/foundry/observability/how-to/agent-insights) · [Human in the loop](https://learn.microsoft.com/azure/foundry/observability/how-to/human-in-the-loop)
 - [Agent Optimizer](https://learn.microsoft.com/azure/foundry/agents/concepts/agent-optimizer-overview) · [Quickstart: hosted agent](https://learn.microsoft.com/azure/foundry/agents/quickstarts/quickstart-optimize-hosted-agent) · [Prompt Optimizer](https://learn.microsoft.com/azure/foundry/observability/how-to/prompt-optimizer)
 - [Evaluate model router](https://learn.microsoft.com/azure/foundry/openai/how-to/evaluate-model-router) · [Ignite 2026 Foundry update](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026)

@@ -1,17 +1,17 @@
 ---
 name: aoai-model-lifecycle
 description: >
-  Plan and govern the Azure OpenAI / Foundry model lifecycle: current retirement
-  dates (GPT-4o, GPT-4.1, GPT-5.x, GPT-6.x, o-series, chat, embeddings, realtime,
+  Plan and govern the Azure OpenAI / Foundry model lifecycle: retirement dates
+  (GPT-4o, GPT-4.1, GPT-5.x, GPT-6.x, o-series, chat, embeddings, realtime,
   model router, Decision-1), the 18-month policy, update policies and
-  auto-upgrade, inventory, notifications, model router Auto as a lifecycle option,
-  FinOps budget controls, upgrade cadence.
-  USE FOR: retirement date, when does model retire, model lifecycle, deprecation,
-  deprecated vs retired, 410 Gone, lifecycleStatus, deployment inventory,
-  update policy, versionUpgradeOption, auto-upgrade, o-series retirement,
-  gpt-6.2 retirement, gpt-chat-latest snapshot, fine-tuned or embedding retirement,
-  model-router version, model router Auto, Azure Service Health, cost controls,
-  budget 429, model governance.
+  auto-upgrade, inventory, notifications, model router governance, quota and
+  capacity planning, FinOps budget controls, upgrade cadence.
+  USE FOR: retirement date, model lifecycle, deprecation, deprecated vs retired,
+  410 Gone, lifecycleStatus, deployment inventory, update policy,
+  versionUpgradeOption, auto-upgrade, o-series retirement, gpt-6.2 retirement,
+  fine-tuned or embedding retirement, model-router version, Auto, Service Health,
+  cost controls, budget 429, model governance, quota, TPM forecast, quota
+  increase, PTU capacity.
   DO NOT USE FOR: code-level API changes or Responses migration (use
   aoai-model-migration), evaluation, rubric or judge setup (use
   aoai-migration-evaluation), phased rollout plans (use aoai-migration-plan).
@@ -226,7 +226,21 @@ A `model-router` deployment (2025-11-18, GA) or **Auto** (`model="auto"`, previe
 - Track the router **version** retirement (2027-05-20) like any deployment.
 - Auto always processes data as Global Standard; use a Data Zone Standard router deployment for data-zone needs. gpt-6.2 isn't in the pool.
 - A **subset** (`properties.routing.models`, ≥ 2 models) keeps behavior bounded; new models aren't added to a subset automatically, so review it at each retirement.
+- **Governance:** the built-in approved-models Azure Policy is checked when a router deployment is created or updated, but "doesn't filter which models a deployment or Auto routes to at request time. To keep routing inside approved models, use a model subset" ([Azure Policy for model router](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)). For organizations that reject routing to untested models, choose the subset at design time, ship the evaluated config, and treat any pool change as a release. Put a gateway alias in front (AI Gateway model aliases, APIM backend pools) so the app doesn't depend on the deployment name.
 - Detail: [`docs/model-router.md`](../../../docs/model-router.md).
+
+## Capacity Planning (Quota)
+
+Plan quota per upgrade, ahead of the switch ([quota](https://learn.microsoft.com/azure/foundry/openai/how-to/quota), [quotas and limits](https://learn.microsoft.com/azure/foundry/openai/quotas-limits), [provisioned throughput](https://learn.microsoft.com/azure/foundry/openai/concepts/provisioned-throughput), [priority processing](https://learn.microsoft.com/azure/foundry/openai/concepts/priority-processing)):
+
+- **Scope:** "per-region, per-model, per-deployment-type" TPM per subscription; subscription-level pools (Global Standard across regions, Data Zone per zone) are rolling out model by model. The target model needs its own Standard quota; PTU quota is model-independent.
+- **Side by side:** A/B, canary and gradual rollout consume quota on both models; delete the old deployment afterwards to free it.
+- **Forecast once:** enterprise customers commonly request quota per use case in small steps. Recommend one aggregated forecast per subscription and target model for the coming months (tokens per request measured on the new model). Documented: approval isn't guaranteed and goes first to "customers who actively use their existing quota".
+- **Separate vs shared:** Priority processing "uses the same quota as standard processing"; Provisioned has its own PTU pools (Global, Data Zone, Regional), and PTU quota isn't capacity; released PTU capacity may not come back.
+- **Global vs Data Zone:** Global Standard has the highest default quota and gets new models first; Data Zone keeps inference in the zone and arrives later.
+- **Consolidate:** one shared deployment behind a gateway (per-consumer `llm-token-limit`, `llm-emit-token-metric` for chargeback) instead of multiplying subscriptions. Quota tiers are per subscription. Quota isn't a billing control.
+- **Request:** Foundry portal → Manage → Quota → Request quota (preview); fallback form https://aka.ms/oai/stuquotarequest. Tier 0 isn't eligible.
+- Detail and forecast template: [`docs/quota-capacity-planning.md`](../../../docs/quota-capacity-planning.md).
 
 ## FinOps Guardrails for Upgrades
 
@@ -243,7 +257,8 @@ With an 18-month lifecycle (12 months for gpt-6.1-terra and other providers), ex
 | When | Activity |
 |---|---|
 | Continuously | Inventory, Service Health alerts, scheduled evaluation of production model (and router) |
-| Replacement declared (~90–120 days) | Deploy candidate in staging, run the same eval suite, re-tune prompts |
+| Quarterly | Aggregated quota forecast for the next models and use cases |
+| Replacement declared (~90–120 days) | Request quota on the target, deploy candidate in staging, run the same eval suite, re-tune prompts |
 | ~90 days before | Canary on Global Standard; manual plan for Provisioned / Batch / Regional Standard |
 | Before retirement | Full rollout, cleanup, retrospective |
 
@@ -259,11 +274,12 @@ Phased execution: `aoai-migration-plan`. Code changes: `aoai-model-migration`.
 - Target models past their retirement date, or assume gpt-6.2 has a documented retirement date.
 - Mix embeddings from different models in one vector store.
 - Treat a router as change-free: its pool changes under the same version.
+- Assume the old model's quota covers the new one, or that Priority processing is separate capacity.
 - Quote prices or invent dates for undocumented items.
 
 ## Repository Resources
 
-- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) · [`docs/migration-paths.md`](../../../docs/migration-paths.md) · [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md) · [`docs/model-router.md`](../../../docs/model-router.md)
+- [`docs/retirement-timeline.md`](../../../docs/retirement-timeline.md) · [`docs/quota-capacity-planning.md`](../../../docs/quota-capacity-planning.md) · [`docs/migration-paths.md`](../../../docs/migration-paths.md) · [`docs/llm-upgrade-lifecycle-best-practices.md`](../../../docs/llm-upgrade-lifecycle-best-practices.md) · [`docs/model-router.md`](../../../docs/model-router.md)
 - `src/config.py` (`MODEL_REGISTRY` with `retirement_date` / `replacement`), [`data/`](../../../data/) (54 golden test cases)
 
 ## References
@@ -271,5 +287,6 @@ Phased execution: `aoai-migration-plan`. Code changes: `aoai-model-migration`.
 - [Retirement schedule](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirement-schedule) · [Deprecations and retirements policy](https://learn.microsoft.com/azure/foundry/openai/concepts/model-retirements) · [Retired models](https://learn.microsoft.com/azure/foundry/openai/concepts/retired-models)
 - [Model migration](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/model-migration) · [Foundry Models sold directly by Azure](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure)
 - [Model router](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router) · [Model router models](https://learn.microsoft.com/azure/foundry/openai/concepts/model-router-models)
+- [Manage quota](https://learn.microsoft.com/azure/foundry/openai/how-to/quota) · [Quotas and limits](https://learn.microsoft.com/azure/foundry/openai/quotas-limits) · [Provisioned throughput](https://learn.microsoft.com/azure/foundry/openai/concepts/provisioned-throughput) · [Model router and Azure Policy](https://learn.microsoft.com/azure/foundry/how-to/model-router-policy)
 - [Cost controls](https://learn.microsoft.com/azure/foundry/concepts/cost-controls) · [Azure Service Health alerts](https://learn.microsoft.com/azure/service-health/alerts-activity-log-service-notifications-portal)
 - [What's new in Microsoft Foundry — Ignite 2026](https://devblogs.microsoft.com/foundry/whats-new-in-microsoft-foundry-ignite-2026)

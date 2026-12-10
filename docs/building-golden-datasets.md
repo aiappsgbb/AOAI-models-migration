@@ -413,7 +413,7 @@ with open("agent_golden_dataset.jsonl", "w") as f:
         f.write("\n")
 ```
 
-> **💡 Tip — Foundry agents.** For Foundry-hosted or prompt agents, connect the project to Application Insights and use **Agent Traces** to create evaluation datasets instead of a hand-rolled trace logger ([Migrate from stored completions](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)). With [Human in the loop](https://learn.microsoft.com/azure/foundry/observability/how-to/human-in-the-loop) (preview), reviewers annotate traces with ratings and expected outputs, and Foundry can generate a per-row [task-level rubric](rubric-evaluation.md) from them.
+> **💡 Tip — Foundry and OpenTelemetry agents.** For Foundry-hosted or prompt agents, connect the project to Application Insights and use **Agent Traces** to create evaluation datasets instead of a hand-rolled trace logger ([Migrate from stored completions](https://learn.microsoft.com/azure/foundry-classic/openai/how-to/stored-completions-retirement)). Foundry's [traces-to-dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset) data generation also works for "OpenTelemetry-instrumented third-party agents": set `max_samples` (1–1,000) for intelligent sampling of a representative, diverse subset; private content is redacted by default. With [Human in the loop](https://learn.microsoft.com/azure/foundry/observability/how-to/human-in-the-loop) (preview), reviewers annotate traces with ratings and expected outputs, and Foundry can generate a per-row [task-level rubric](rubric-evaluation.md) from them.
 
 ### Synthetic Agent Scenarios
 
@@ -891,6 +891,32 @@ When creating CSV files for import, keep these rules in mind:
 - CSV files are automatically converted to JSON on import. The canonical storage format is JSON.
 
 > **💡 Tip:** Start with JSON format if you're generating files programmatically. Use CSV only when exporting from spreadsheets, APIM logs, or Log Analytics.
+
+---
+
+## Reusing Datasets Across Evaluation Stacks
+
+Enterprise customers often keep golden datasets per scenario (chatbot, agents, RAG) in an existing evaluation stack such as MLflow. Moving data between that stack and this repo is a file exchange, not a product integration:
+
+- **Into this repo:** export each scenario as JSONL, one object per line, with `prompt` (required) and the optional `system_prompt`, `expected_output`, `context`, `tools` and `metadata` fields; name it `golden_{scenario}.jsonl`. Keep the source dataset version in `metadata` so results can be traced back.
+- **From Foundry:** datasets generated from traces can be previewed and downloaded from the Data tab ([traces to dataset](https://learn.microsoft.com/azure/foundry/observability/how-to/traces-to-dataset)); convert them to the fields above.
+- **Back to your stack:** results are JSON (`report.save()`, or `quick_evaluate(..., output_path=...)`); log them with your tracker's own API. See [Bring Your Own Evaluation Stack](evaluation-guide.md#bring-your-own-evaluation-stack) for a generic MLflow example and what is and isn't documented.
+
+```python
+import json
+
+# rows exported from your existing stack: question, reference answer, retrieved context
+with open("data/golden_support_rag.jsonl", "w", encoding="utf-8") as f:
+    for row in exported_rows:
+        f.write(json.dumps({
+            "prompt": row["question"],
+            "expected_output": row["reference_answer"],
+            "context": row["context"],
+            "metadata": {"source": "existing-eval-stack", "dataset_version": "v12"},
+        }, ensure_ascii=False) + "\n")
+```
+
+> **📝 Note:** Run the PII redaction step above on any dataset that came from production before you share or commit it.
 
 ---
 
